@@ -823,7 +823,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     : null;
 
   return (
-    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl px-2.5 sm:px-4 py-2.5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl pl-1.5 pr-2.5 sm:pl-2.5 sm:pr-4 py-2.5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
       <div
         ref={containerRef}
         className="relative"
@@ -835,7 +835,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
             top: `${TOP_PAD}px`,
             height: `${Math.max(0, (layout.endHour - layout.startHour) * PX_PER_HOUR)}px`,
           }}
-          className="absolute left-[49px] sm:left-[57px] w-px bg-[#E4E0D8] pointer-events-none"
+          className="absolute left-[40px] sm:left-[48px] w-px bg-[#E4E0D8] pointer-events-none"
           aria-hidden="true"
         />
 
@@ -852,7 +852,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
             <React.Fragment key={h}>
               <div
                 style={{ top: `${topPx - 7}px` }}
-                className={`absolute left-0 w-[44px] sm:w-[52px] pr-1.5 text-right pointer-events-none select-none transition-opacity ${
+                className={`absolute left-0 w-[36px] sm:w-[44px] pr-1 text-right pointer-events-none select-none transition-opacity ${
                   isNearLive ? 'opacity-0' : 'opacity-100'
                 }`}
               >
@@ -867,11 +867,11 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
               {/* Hour tick nub on spine + horizontal hairline */}
               <div
                 style={{ top: `${topPx}px` }}
-                className="absolute left-[46px] sm:left-[54px] w-[4px] h-px bg-[#D6D1C7] pointer-events-none"
+                className="absolute left-[37px] sm:left-[45px] w-[4px] h-px bg-[#D6D1C7] pointer-events-none"
               />
               <div
                 style={{ top: `${topPx}px` }}
-                className="absolute left-[50px] sm:left-[58px] right-0 border-t border-[#EFECE6] pointer-events-none"
+                className="absolute left-[41px] sm:left-[49px] right-0 border-t border-[#EFECE6] pointer-events-none"
               />
 
               {/* Half-hour tick & faint dashed guide for 30-min task alignment */}
@@ -879,11 +879,11 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
                 <>
                   <div
                     style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
-                    className="absolute left-[47px] sm:left-[55px] w-[3px] h-px bg-[#E4E0D8] pointer-events-none"
+                    className="absolute left-[38px] sm:left-[46px] w-[3px] h-px bg-[#E4E0D8] pointer-events-none"
                   />
                   <div
                     style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
-                    className="absolute left-[50px] sm:left-[58px] right-0 border-t border-dashed border-[#EFECE6]/85 pointer-events-none"
+                    className="absolute left-[41px] sm:left-[49px] right-0 border-t border-dashed border-[#EFECE6]/85 pointer-events-none"
                   />
                 </>
               )}
@@ -896,15 +896,15 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
           <>
             <div
               style={{ top: `${liveTopPx - 9}px` }}
-              className="absolute left-0 w-[45px] sm:w-[53px] pr-1 text-right z-30 pointer-events-none select-none"
+              className="absolute left-0 w-[37px] sm:w-[45px] pr-1 flex justify-end z-30 pointer-events-none select-none"
             >
-              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#C25954] text-[#FFFDF9] text-[10px] font-sans font-bold tabular-nums leading-none shadow-xs">
+              <span className="inline-flex items-center justify-center px-1 sm:px-1.5 py-0.5 rounded-md bg-[#C25954] text-[#FFFDF9] text-[10px] font-sans font-bold tabular-nums leading-none whitespace-nowrap shadow-xs">
                 {liveClock}
               </span>
             </div>
             <div
               style={{ top: `${liveTopPx - 4}px` }}
-              className="absolute left-[45.5px] sm:left-[53.5px] right-0 z-20 pointer-events-none flex items-center"
+              className="absolute left-[36.5px] sm:left-[44.5px] right-0 z-20 pointer-events-none flex items-center"
             >
               <span className="w-2 h-2 rounded-full bg-[#C25954] ring-2 ring-[#FFFDF9] flex-shrink-0" />
               <span className="flex-1 h-[1.5px] bg-[#C25954]/70" />
@@ -917,10 +917,10 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
           <>
             <div
               style={{ top: `${dragPreviewTopPx - 9}px` }}
-              className="absolute left-0 w-[47px] sm:w-[55px] pr-1 text-right z-50 pointer-events-none select-none"
+              className="absolute left-0 w-[37px] sm:w-[45px] pr-1 flex justify-end z-50 pointer-events-none select-none"
             >
               <span
-                className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold tabular-nums leading-none shadow-sm text-[#FFFDF9]"
+                className="inline-block px-1 sm:px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold tabular-nums leading-none whitespace-nowrap shadow-sm text-[#FFFDF9]"
                 style={{ backgroundColor: draggedTaskObj?.softPalette.accent || '#181715' }}
               >
                 {dragPreviewClock.clock} {dragPreviewClock.period}
@@ -928,7 +928,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
             </div>
             <div
               style={{ top: `${dragPreviewTopPx - 4}px` }}
-              className="absolute left-[45.5px] sm:left-[53.5px] right-0 z-30 pointer-events-none flex items-center"
+              className="absolute left-[36.5px] sm:left-[44.5px] right-0 z-30 pointer-events-none flex items-center"
             >
               <span
                 className="w-2 h-2 rounded-full ring-2 ring-[#FFFDF9] flex-shrink-0"
@@ -943,7 +943,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         )}
 
         {/* Single-Column Full-Width Timeline Cards */}
-        <div className="absolute inset-y-0 left-[57px] sm:left-[66px] right-0 z-10">
+        <div className="absolute inset-y-0 left-[46px] sm:left-[55px] right-0 z-10">
           {layout.placed.map((item) => {
             const isDragging = dragState?.taskId === item.task.id;
             const isSwapTarget = dragState?.swapTaskId === item.task.id;
