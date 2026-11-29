@@ -10,6 +10,16 @@ interface AppState {
   examDate?: string;
 }
 
+export interface BackupImportResult {
+  ok: boolean;
+  error?: string;
+  counts?: {
+    subjects: number;
+    lessons: number;
+    days: number;
+  };
+}
+
 interface AppContextType extends AppState {
   addSubject: (subject: Omit<Subject, 'id'>) => void;
   updateSubject: (id: string, updates: Partial<Subject>) => void;
@@ -23,9 +33,11 @@ interface AppContextType extends AppState {
   saveDailyEntry: (date: string, entry: DailyEntry) => void;
   updateDailyEntry: (date: string, entry: DailyEntry) => void;
   setExamDate: (date: string) => void;
+  importState: (rawPayload: unknown) => BackupImportResult;
 }
 
 const STORAGE_KEY = 'al_study_tracker_data';
+export const CUSTOM_TARGETS_STORAGE_KEY = 'study_tracker_custom_weekly_targets';
 
 const defaultState: AppState = {
   subjects: [],
@@ -339,6 +351,24 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         };
       }
 
+      // If lesson was previously marked done and user unchecks a part, revert completion & clear stale revisits
+      if (!allPartsComplete && lesson.done) {
+        return {
+          ...prev,
+          lessons: prev.lessons.map((l) =>
+            l.id === id
+              ? {
+                  ...l,
+                  parts,
+                  done: false,
+                  completedDate: null,
+                }
+              : l
+          ),
+          revisits: prev.revisits.filter((r) => r.lessonId !== id),
+        };
+      }
+
       return {
         ...prev,
         lessons: prev.lessons.map((l) => (l.id === id ? { ...l, parts } : l)),
@@ -423,6 +453,53 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
+  const importState = (rawPayload: unknown): BackupImportResult => {
+    if (!rawPayload || typeof rawPayload !== 'object') {
+      return { ok: false, error: 'Invalid backup file format.' };
+    }
+    const obj = rawPayload as Record<string, unknown>;
+    const candidate =
+      obj.data && typeof obj.data === 'object' ? (obj.data as Record<string, unknown>) : obj;
+
+    const hasValidCore =
+      Array.isArray(candidate.subjects) &&
+      Array.isArray(candidate.lessons) &&
+      (candidate.dailyEntries === undefined || typeof candidate.dailyEntries === 'object');
+
+    if (!hasValidCore) {
+      return {
+        ok: false,
+        error: 'This JSON file does not contain valid A/L Study Tracker data.',
+      };
+    }
+
+    const cleaned = cleanState(candidate);
+    setState(cleaned);
+
+    if (obj.customWeeklyTargets && typeof obj.customWeeklyTargets === 'object') {
+      const sanitizedTargets: Record<string, number> = {};
+      for (const [k, v] of Object.entries(obj.customWeeklyTargets as Record<string, unknown>)) {
+        if (typeof v === 'number' && v > 0) {
+          sanitizedTargets[k] = v;
+        }
+      }
+      try {
+        localStorage.setItem(CUSTOM_TARGETS_STORAGE_KEY, JSON.stringify(sanitizedTargets));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }
+
+    return {
+      ok: true,
+      counts: {
+        subjects: cleaned.subjects.length,
+        lessons: cleaned.lessons.length,
+        days: Object.keys(cleaned.dailyEntries).length,
+      },
+    };
+  };
+
   if (!isLoaded) return null;
 
   return (
@@ -441,6 +518,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         saveDailyEntry,
         updateDailyEntry: saveDailyEntry,
         setExamDate,
+        importState,
       }}
     >
       {children}

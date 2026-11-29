@@ -26,6 +26,7 @@ import {
   formatBarStudyTime,
   calculateWeeklyStudiedMinutes,
   calculateDailyStudiedMinutes,
+  calculateStudyStreak,
 } from '../utils/duration';
 
 const CUSTOM_TARGETS_KEY = 'study_tracker_custom_weekly_targets';
@@ -189,35 +190,10 @@ export const StatsTab: React.FC = () => {
     return formatStudiedTime(totalMinutes);
   }, [currentWeekDays, dailyEntries, lessons, revisits]);
 
-  const hasWatchedOnDate = (dateStr: string): boolean => {
-    const entry = dailyEntries[dateStr];
-    if (entry && Array.isArray(entry.subjects)) {
-      return entry.subjects.some((s) => s.studied);
-    }
-    return false;
-  };
-
-  const currentStreak = useMemo(() => {
-    let streakCount = 0;
-    let checkDate = today;
-
-    if (hasWatchedOnDate(checkDate)) {
-      streakCount = 1;
-      checkDate = addDays(checkDate, -1);
-      while (hasWatchedOnDate(checkDate)) {
-        streakCount++;
-        checkDate = addDays(checkDate, -1);
-      }
-    } else {
-      checkDate = addDays(checkDate, -1);
-      while (hasWatchedOnDate(checkDate)) {
-        streakCount++;
-        checkDate = addDays(checkDate, -1);
-      }
-    }
-
-    return streakCount;
-  }, [dailyEntries, today]);
+  const currentStreak = useMemo(
+    () => calculateStudyStreak(dailyEntries, revisits || [], today),
+    [dailyEntries, revisits, today]
+  );
 
   const weekRingsData = useMemo(() => {
     const dayInitials = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];

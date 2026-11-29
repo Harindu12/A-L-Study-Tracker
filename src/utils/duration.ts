@@ -167,3 +167,71 @@ export function calculateDailyStudiedMinutes(
 ): number {
   return calculateWeeklyStudiedMinutes([dateStr], dailyEntries, lessons, revisits);
 }
+
+function stepDateStr(dateStr: string, deltaDays: number): string {
+  const parts = dateStr.split('T')[0].split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+  const d = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Returns true if the given date has at least one completed study block (excluding Breaks),
+ * watched curriculum part / subject log, or completed spaced-repetition revisit.
+ */
+export function hasQualifyingStudyActivityOnDate(
+  dateStr: string,
+  dailyEntries: Record<string, DailyEntry>,
+  revisits: Revisit[] = []
+): boolean {
+  const entry = dailyEntries[dateStr];
+  if (entry) {
+    if (
+      Array.isArray(entry.hours) &&
+      entry.hours.some((h) => h.done && h.category?.toLowerCase().trim() !== 'break')
+    ) {
+      return true;
+    }
+    if (
+      Array.isArray(entry.subjects) &&
+      entry.subjects.some((s) => s.studied || s.pastPaper)
+    ) {
+      return true;
+    }
+  }
+  if (Array.isArray(revisits) && revisits.some((r) => r.date === dateStr && r.done)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Shared study streak calculation across Today and Stats.
+ * Counts consecutive active days ending today (or yesterday if today has no activity yet).
+ * Returns 0 when neither today nor yesterday has qualifying study activity.
+ */
+export function calculateStudyStreak(
+  dailyEntries: Record<string, DailyEntry>,
+  revisits: Revisit[] = [],
+  today: string
+): number {
+  let count = 0;
+  let cursor = hasQualifyingStudyActivityOnDate(today, dailyEntries, revisits)
+    ? today
+    : stepDateStr(today, -1);
+
+  for (let i = 0; i < 365; i++) {
+    if (hasQualifyingStudyActivityOnDate(cursor, dailyEntries, revisits)) {
+      count++;
+      cursor = stepDateStr(cursor, -1);
+    } else {
+      break;
+    }
+  }
+
+  return count;
+}

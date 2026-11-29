@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useStore } from '../store';
+import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
 import { DailyEntry, DailySubjectLog, HourBlock } from '../types';
 import { todayStr, uid, addDays } from '../utils';
@@ -9,7 +9,11 @@ import {
   getSoftSubjectPaletteById,
   getSoftCategoryPalette,
 } from '../utils/colors';
-import { parseDurationToMinutes, formatMinutesAsDuration } from '../utils/duration';
+import {
+  parseDurationToMinutes,
+  formatMinutesAsDuration,
+  calculateStudyStreak,
+} from '../utils/duration';
 import {
   Plus,
   Check,
@@ -31,6 +35,8 @@ import {
   RotateCcw,
   Clock,
   Coffee,
+  Download,
+  Upload,
   GripVertical,
   Atom,
   FlaskConical,
@@ -1007,8 +1013,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     subjects,
     lessons,
     revisits,
+    examDate,
     updateRevisit,
     updateLessonParts,
+    importState,
   } = useStore();
 
   const today = todayStr();
@@ -1033,6 +1041,19 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const isToolsMenuOpen = activeOverlay === 'calendar-tools';
   const isNotesModalOpen = activeOverlay === 'calendar-notes';
   const isAddModalOpen = activeOverlay === 'calendar-add-task';
+  const isBackupModalOpen = activeOverlay === 'calendar-backup';
+
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isBackupModalOpen) {
+      setBackupNotice(null);
+    }
+  }, [isBackupModalOpen]);
 
   useEffect(() => {
     if (!isMonthGridExpanded) {
@@ -1687,34 +1708,90 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     (filterMode === 'today' || (filterMode === 'custom' && selectedDate === today)) &&
     dueRevisits.length > 0;
 
-  const streak = useMemo(() => {
-    let count = 0;
-    let curr = today;
-    const hasTodayActivity =
-      !!dailyEntries[today] &&
-      ((dailyEntries[today].hours || []).some((h) => h.done) ||
-        (dailyEntries[today].subjects || []).some((s) => s.studied || s.pastPaper));
-    if (hasTodayActivity) {
-      count++;
-      curr = addDays(today, -1);
-    } else {
-      curr = addDays(today, -1);
-    }
-    for (let i = 0; i < 90; i++) {
-      const e = dailyEntries[curr];
-      const had =
-        !!e &&
-        ((e.hours || []).some((h) => h.done) ||
-          (e.subjects || []).some((s) => s.studied || s.pastPaper));
-      if (had) {
-        count++;
-        curr = addDays(curr, -1);
-      } else {
-        break;
+  const streak = useMemo(
+    () => calculateStudyStreak(dailyEntries, revisits || [], today),
+    [dailyEntries, revisits, today]
+  );
+
+  const handleDownloadBackup = () => {
+    try {
+      let customWeeklyTargets: Record<string, number> | undefined;
+      try {
+        const rawTargets = localStorage.getItem(CUSTOM_TARGETS_STORAGE_KEY);
+        if (rawTargets) {
+          const parsed = JSON.parse(rawTargets);
+          if (parsed && typeof parsed === 'object') {
+            customWeeklyTargets = parsed;
+          }
+        }
+      } catch {
+        // Ignore storage read errors
       }
+
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        data: {
+          subjects,
+          lessons,
+          revisits,
+          dailyEntries,
+          examDate,
+        },
+        ...(customWeeklyTargets ? { customWeeklyTargets } : {}),
+      };
+
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `al-study-tracker-backup-${today}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      setBackupNotice({
+        type: 'success',
+        message: `Backup downloaded (${subjects.length} subjects, ${lessons.length} lessons).`,
+      });
+    } catch {
+      setBackupNotice({
+        type: 'error',
+        message: 'Could not generate backup file. Please try again.',
+      });
     }
-    return Math.max(count, 1);
-  }, [dailyEntries, today]);
+  };
+
+  const handleRestoreBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const result = importState(parsed);
+      if (result.ok && result.counts) {
+        setBackupNotice({
+          type: 'success',
+          message: `Backup restored: ${result.counts.subjects} subjects, ${result.counts.lessons} lessons, ${result.counts.days} days.`,
+        });
+      } else {
+        setBackupNotice({
+          type: 'error',
+          message: result.error || 'Could not restore this backup file.',
+        });
+      }
+    } catch {
+      setBackupNotice({
+        type: 'error',
+        message: 'Invalid JSON file. Choose a backup exported from this app.',
+      });
+    }
+  };
 
   const displayedTasks = useMemo(() => {
     if (filterMode === 'today') return getTasksForDate(today);
@@ -2114,6 +2191,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               >
                 <PenTool size={16} />
               </button>
+
+              <button
+                type="button"
+                onClick={() => openOverlay('calendar-backup')}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                  isBackupModalOpen
+                    ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
+                    : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
+                }`}
+                title="Backup & Restore"
+                aria-label="Backup & Restore"
+              >
+                <Download size={16} />
+              </button>
             </div>
 
             {/* Mobile / Tablet Overflow Tools Button */}
@@ -2121,7 +2212,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               type="button"
               onClick={() => openOverlay('calendar-tools')}
               className={`lg:hidden w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-                isToolsMenuOpen || isSearchOpen
+                isToolsMenuOpen || isSearchOpen || isBackupModalOpen
                   ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                   : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
               }`}
@@ -2502,6 +2593,123 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     </div>
                   </div>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => openOverlay('calendar-backup')}
+                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+                    <Download size={16} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715]">
+                      Backup &amp; Restore
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      Export or restore your study data (.json)
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Backup & Restore Modal */}
+      {isBackupModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 bg-[#181715]/45 backdrop-blur-xs z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={closeOverlay}
+          >
+            <div
+              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+                <div>
+                  <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
+                    Backup &amp; Restore
+                  </h3>
+                  <p className="text-xs font-sans text-[#78716C] mt-0.5 m-0">
+                    Save a copy of your study data or restore from a file
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeOverlay}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {/* Current Stored Data Snapshot */}
+                <div className="bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-xs font-sans font-semibold text-[#57534E]">
+                    Stored on this device
+                  </span>
+                  <span className="text-xs font-sans font-bold text-[#181715] tabular-nums">
+                    {subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'} ·{' '}
+                    {lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'} ·{' '}
+                    {Object.keys(dailyEntries).length}d logged
+                  </span>
+                </div>
+
+                {backupNotice && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border px-3.5 py-2.5 flex items-start gap-2 text-xs font-sans ${
+                      backupNotice.type === 'success'
+                        ? 'bg-[#EEF6F2] border-[#CFE3D8] text-[#2B634B]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    {backupNotice.type === 'success' ? (
+                      <Check size={15} strokeWidth={2.5} className="mt-0.5 flex-shrink-0" />
+                    ) : (
+                      <AlertCircle size={15} strokeWidth={2.2} className="mt-0.5 flex-shrink-0" />
+                    )}
+                    <span className="font-medium leading-snug">{backupNotice.message}</span>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handleDownloadBackup}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Download size={16} />
+                    <span>Download Backup (.json)</span>
+                  </button>
+
+                  <input
+                    ref={backupFileInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    onChange={handleRestoreBackupFile}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => backupFileInputRef.current?.click()}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <Upload size={16} />
+                    <span>Restore from File (.json)</span>
+                  </button>
+                </div>
+
+                <p className="text-[11px] font-sans text-[#78716C] leading-relaxed m-0">
+                  Restoring replaces current subjects, lessons, schedules, and revisits with the contents of your backup file.
+                </p>
               </div>
             </div>
           </div>,
