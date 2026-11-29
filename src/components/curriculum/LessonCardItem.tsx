@@ -48,6 +48,10 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 
   const [newPartName, setNewPartName] = useState('');
   const [editingPartNames, setEditingPartNames] = useState<Record<string, string>>({});
+  const [activePartId, setActivePartId] = useState<string | null>(null);
+  const [partFormName, setPartFormName] = useState('');
+  const [partFormTitle, setPartFormTitle] = useState('');
+  const [partFormLink, setPartFormLink] = useState('');
   
   // Modals & Action Sheet state
   const [showActionMenu, setShowActionMenu] = useState(false);
@@ -466,6 +470,37 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     updateLessonParts(lesson.id, updated);
   };
 
+  const activePart = useMemo(
+    () => (activePartId ? parts.find((p) => p.id === activePartId) || null : null),
+    [activePartId, parts]
+  );
+
+  const openPartOptions = (part: LessonPart) => {
+    setActivePartId(part.id);
+    setPartFormName(part.name);
+    setPartFormTitle(part.title || '');
+    setPartFormLink(part.videoLink || '');
+  };
+
+  const handleSavePartDetails = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activePart) return;
+    const trimmedName = partFormName.trim() || activePart.name;
+    const trimmedTitle = partFormTitle.trim();
+    const trimmedLink = partFormLink.trim();
+    const updated = parts.map((p) => {
+      if (p.id !== activePart.id) return p;
+      return {
+        ...p,
+        name: trimmedName,
+        title: trimmedTitle || undefined,
+        videoLink: isValidHttpUrl(trimmedLink) ? trimmedLink : trimmedLink ? trimmedLink : undefined,
+      };
+    });
+    updateLessonParts(lesson.id, updated);
+    setActivePartId(null);
+  };
+
   const handleBlurPartName = (partId: string, fallbackName: string) => {
     const updatedName = editingPartNames[partId];
     if (updatedName !== undefined) {
@@ -555,45 +590,63 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
           </div>
         </div>
 
-        {/* Expanded Checklist of Video / Parts */}
+        {/* Expanded Flat Checklist of Parts */}
         {isExpanded && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#F6F4EF] border-t border-[#EFECE6] p-3.5 sm:p-4 animate-in fade-in duration-150"
+            className="bg-[#FFFDF9] border-t border-[#EFECE6] animate-in fade-in duration-150"
           >
-            {/* Clean Section Header (zero-pill unboxed typography) */}
-            <div className="flex items-center justify-between gap-2 mb-2.5 px-0.5">
+            {/* Checklist Header Strip with Aligned W & PP Columns */}
+            <div className="bg-[#F9F7F2] border-b border-[#EFECE6] px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-[#78716C] flex items-center gap-1.5 tabular-nums">
                   <Video size={13} className="text-[#181715]" />
                   <span>Parts ({parts.length})</span>
                 </span>
 
-                {allPartsComplete && parts.length > 0 && (
+                {parts.length > 0 && (
                   <>
                     <span className="text-[#D6D1C7] select-none" aria-hidden="true">·</span>
-                    <span className="text-[11px] font-sans font-semibold text-[#16A34A] inline-flex items-center gap-1">
-                      <Check size={12} strokeWidth={2.75} />
-                      <span>All complete</span>
-                    </span>
+                    {allPartsComplete ? (
+                      <span className="text-[11px] font-sans font-semibold text-[#16A34A] inline-flex items-center gap-1">
+                        <Check size={12} strokeWidth={2.75} />
+                        <span>All complete</span>
+                      </span>
+                    ) : (
+                      <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums">
+                        {completedPartsCount}/{parts.length} done
+                      </span>
+                    )}
                   </>
                 )}
               </div>
 
               {parts.length > 0 && (
-                <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums flex-shrink-0">
-                  {completedPartsCount}/{parts.length} done
-                </span>
+                <div className="flex items-center flex-shrink-0 -mr-1 select-none" aria-hidden="true">
+                  <span
+                    className="w-10 text-center text-[10.5px] font-sans font-bold uppercase tracking-wider text-[#78716C]"
+                    title="Watched"
+                  >
+                    W
+                  </span>
+                  <span
+                    className="w-10 text-center text-[10.5px] font-sans font-bold uppercase tracking-wider text-[#78716C]"
+                    title="Past paper done"
+                  >
+                    PP
+                  </span>
+                  <span className="w-8 sm:w-9" />
+                </div>
               )}
             </div>
 
-            {/* Two-Tier Parts List */}
+            {/* Flat Hairline-Separated Checklist */}
             {parts.length === 0 ? (
-              <div className="p-4 text-center rounded-2xl border border-dashed border-[#D6D1C7] text-xs font-sans text-[#78716C] mb-3 bg-[#FFFDF9]">
+              <div className="px-4 py-6 text-center text-xs font-sans text-[#78716C]">
                 No parts added yet. Add individual parts below or import from Telegram.
               </div>
             ) : (
-              <div className="flex flex-col gap-2 mb-3">
+              <div className="divide-y divide-[#EFECE6]">
                 {parts.map((part, index) => {
                   const isPartComplete = part.watched && part.pastPaper;
                   const isEditingName = editingPartNames[part.id] !== undefined;
@@ -603,150 +656,148 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   return (
                     <div
                       key={part.id}
-                      className={`rounded-2xl border bg-[#FFFDF9] transition-colors shadow-[0_1px_2px_rgba(24,23,21,0.02)] ${
+                      className={`px-3 sm:px-4 py-2.5 flex items-start gap-2.5 transition-colors ${
                         isPartComplete
-                          ? 'border-[#D6D1C7]'
-                          : 'border-[#E4E0D8] hover:border-[#D6D1C7]'
+                          ? 'bg-[#FAF9F5]/80 hover:bg-[#F5F3EC]'
+                          : 'hover:bg-[#FAF8F4]'
                       }`}
                     >
-                      {/* Tier 1: Identity, Actions & Full-Width Wrapped Sinhala Title */}
-                      <div className="px-3.5 pt-3 pb-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-1 min-w-0">
-                            <span className="w-6 h-6 rounded-lg bg-[#F6F4EF] border border-[#E4E0D8] text-[#57534E] font-sans font-bold text-[11px] tabular-nums flex items-center justify-center flex-shrink-0 select-none">
-                              {String(index + 1).padStart(2, '0')}
-                            </span>
+                      {/* Left Unboxed Numeric Index / Done Marker */}
+                      <div className="w-6 pt-1.5 flex items-center justify-center flex-shrink-0 select-none">
+                        {isPartComplete ? (
+                          <span
+                            className="w-5 h-5 rounded-md bg-[#16A34A]/12 text-[#16A34A] flex items-center justify-center"
+                            title="Completed"
+                          >
+                            <Check size={12} strokeWidth={3} />
+                          </span>
+                        ) : (
+                          <span className="font-sans font-bold text-[11px] text-[#78716C] tabular-nums leading-5">
+                            {String(index + 1).padStart(2, '0')}
+                          </span>
+                        )}
+                      </div>
 
-                            {isEditingName ? (
-                              <input
-                                type="text"
-                                value={displayName}
-                                autoFocus
-                                onChange={(e) =>
-                                  setEditingPartNames((prev) => ({
-                                    ...prev,
-                                    [part.id]: e.target.value,
-                                  }))
+                      {/* Middle Identity: Name + Compact Watch Link + Full-Width Wrapped Subtitle */}
+                      <div className="flex-1 min-w-0 pt-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {isEditingName ? (
+                            <input
+                              type="text"
+                              value={displayName}
+                              autoFocus
+                              onChange={(e) =>
+                                setEditingPartNames((prev) => ({
+                                  ...prev,
+                                  [part.id]: e.target.value,
+                                }))
+                              }
+                              onBlur={() => handleBlurPartName(part.id, part.name)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.currentTarget.blur();
+                                } else if (e.key === 'Escape') {
+                                  setEditingPartNames((prev) => {
+                                    const next = { ...prev };
+                                    delete next[part.id];
+                                    return next;
+                                  });
                                 }
-                                onBlur={() => handleBlurPartName(part.id, part.name)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.currentTarget.blur();
-                                  } else if (e.key === 'Escape') {
-                                    setEditingPartNames((prev) => {
-                                      const next = { ...prev };
-                                      delete next[part.id];
-                                      return next;
-                                    });
-                                  }
-                                }}
-                                placeholder={`Part ${index + 1}`}
-                                className="flex-1 min-w-0 font-sans text-xs px-2 py-1 rounded-lg border border-[#181715] bg-[#FFFDF9] text-[#181715]"
-                              />
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingPartNames((prev) => ({
-                                    ...prev,
-                                    [part.id]: part.name,
-                                  }))
-                                }
-                                title="Tap to rename part"
-                                className={`text-left font-sans text-[13.5px] leading-snug text-[#181715] hover:bg-[#EDEAE2] px-1.5 py-1 -ml-1 rounded-lg transition-colors truncate cursor-text ${
-                                  isPartComplete ? 'font-bold' : 'font-semibold'
-                                }`}
-                              >
-                                {part.name || `Part ${index + 1}`}
-                              </button>
-                            )}
-                          </div>
-
-                          {/* Media Watch Action + Delete */}
-                          <div className="flex items-center gap-1 flex-shrink-0 -mr-1">
-                            {safeVideoLink && (
-                              <a
-                                href={safeVideoLink}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={(e) => e.stopPropagation()}
-                                title="Open video link"
-                                aria-label={`Open video for ${part.name}`}
-                                className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] hover:bg-[#181715] hover:text-[#FFFDF9] hover:border-[#181715] text-[11px] font-sans font-semibold transition-colors whitespace-nowrap"
-                              >
-                                <Play size={11} className="fill-current" />
-                                <span>Watch</span>
-                              </a>
-                            )}
-
+                              }}
+                              placeholder={`Part ${index + 1}`}
+                              className="flex-1 min-w-[120px] font-sans text-[13px] px-2 py-1 rounded-lg border border-[#181715] bg-[#FFFDF9] text-[#181715] focus:outline-none"
+                            />
+                          ) : (
                             <button
                               type="button"
-                              onClick={() => handleDeletePart(part.id)}
-                              title="Delete part"
-                              aria-label={`Delete ${part.name}`}
-                              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#78716C] hover:text-[#DC2626] hover:bg-red-50/70 transition-colors cursor-pointer"
+                              onClick={() =>
+                                setEditingPartNames((prev) => ({
+                                  ...prev,
+                                  [part.id]: part.name,
+                                }))
+                              }
+                              title="Tap to rename part"
+                              className={`text-left font-sans text-[13.5px] sm:text-[14px] leading-snug text-[#181715] hover:bg-[#EFECE6]/80 px-1.5 py-0.5 -ml-1.5 rounded-md transition-colors cursor-text break-words ${
+                                isPartComplete ? 'font-bold' : 'font-semibold'
+                              }`}
                             >
-                              <Trash2 size={14} />
+                              {part.name || `Part ${index + 1}`}
                             </button>
-                          </div>
+                          )}
+
+                          {safeVideoLink && !isEditingName && (
+                            <a
+                              href={safeVideoLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              title="Open video link"
+                              aria-label={`Watch ${part.name}`}
+                              className="relative after:absolute after:-inset-1.5 inline-flex items-center gap-1 h-6 px-2 rounded-md bg-[#F2EFE8] hover:bg-[#181715] text-[#181715] hover:text-[#FFFDF9] text-[11px] font-sans font-semibold transition-colors flex-shrink-0 whitespace-nowrap"
+                            >
+                              <Play size={10} className="fill-current" />
+                              <span className="hidden sm:inline">Watch</span>
+                            </a>
+                          )}
                         </div>
 
-                        {/* Optional Part Title beneath part name (full width, wraps cleanly in Noto Sans Sinhala) */}
                         {part.title && (
-                          <p className="mt-1.5 pl-8 pr-1 text-[12.5px] font-sans text-[#57534E] leading-relaxed whitespace-normal break-words select-text m-0">
+                          <p className="mt-0.5 text-[12px] sm:text-[12.5px] font-sans text-[#57534E] leading-relaxed whitespace-normal break-words select-text m-0">
                             {part.title}
                           </p>
                         )}
                       </div>
 
-                      {/* Tier 2: Progress Toggles Strip */}
-                      <div className="border-t border-[#EFECE6] px-2.5 py-1.5 bg-[#F6F4EF]/60 rounded-b-2xl flex items-center gap-1.5">
+                      {/* Right Aligned Checklist Controls: W + PP + Row Options */}
+                      <div className="flex items-center flex-shrink-0 -mr-1 -my-0.5">
                         <button
                           type="button"
                           role="checkbox"
                           aria-checked={part.watched}
+                          aria-label={`Mark ${part.name} watched`}
+                          title="Watched"
                           onClick={() => handleToggleWatched(part.id, !part.watched)}
-                          className={`flex-1 sm:flex-initial inline-flex items-center justify-center sm:justify-start gap-2 min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-sans transition-colors cursor-pointer select-none whitespace-nowrap ${
-                            part.watched
-                              ? 'text-[#181715] font-semibold hover:bg-[#EDEAE2]'
-                              : 'text-[#57534E] font-medium hover:bg-[#EDEAE2] hover:text-[#181715]'
-                          }`}
+                          className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
                         >
                           <span
-                            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center flex-shrink-0 transition-colors border ${
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border text-[10px] font-sans font-bold tabular-nums ${
                               part.watched
-                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9]'
-                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent'
+                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
+                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-[#A8A29E] group-hover/check:border-[#181715] group-hover/check:text-[#57534E]'
                             }`}
                           >
-                            <Check size={11} strokeWidth={3} />
+                            {part.watched ? <Check size={14} strokeWidth={3} /> : 'W'}
                           </span>
-                          <span>Watched</span>
                         </button>
-
-                        <span className="h-4 w-px bg-[#E4E0D8] flex-shrink-0" aria-hidden="true" />
 
                         <button
                           type="button"
                           role="checkbox"
                           aria-checked={part.pastPaper}
+                          aria-label={`Mark ${part.name} past paper done`}
+                          title="Past paper done"
                           onClick={() => handleTogglePastPaper(part.id, !part.pastPaper)}
-                          className={`flex-1 sm:flex-initial inline-flex items-center justify-center sm:justify-start gap-2 min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-sans transition-colors cursor-pointer select-none whitespace-nowrap ${
-                            part.pastPaper
-                              ? 'text-[#181715] font-semibold hover:bg-[#EDEAE2]'
-                              : 'text-[#57534E] font-medium hover:bg-[#EDEAE2] hover:text-[#181715]'
-                          }`}
+                          className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
                         >
                           <span
-                            className={`w-[18px] h-[18px] rounded-full flex items-center justify-center flex-shrink-0 transition-colors border ${
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border text-[10px] font-sans font-bold tabular-nums ${
                               part.pastPaper
-                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9]'
-                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent'
+                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
+                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-[#A8A29E] group-hover/check:border-[#181715] group-hover/check:text-[#57534E]'
                             }`}
                           >
-                            <Check size={11} strokeWidth={3} />
+                            {part.pastPaper ? <Check size={14} strokeWidth={3} /> : 'PP'}
                           </span>
-                          <span>Past paper done</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openPartOptions(part)}
+                          title="Edit or delete part"
+                          aria-label={`Options for ${part.name}`}
+                          className="w-8 sm:w-9 h-11 rounded-xl flex items-center justify-center text-[#A8A29E] hover:text-[#181715] hover:bg-[#EFECE6] transition-colors cursor-pointer"
+                        >
+                          <MoreHorizontal size={15} />
                         </button>
                       </div>
                     </div>
@@ -755,54 +806,52 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               </div>
             )}
 
-            {/* Import Feedback Notice (shows added + skipped duplicates count) */}
-            {importFeedback && (
-              <div className="mb-3 px-3.5 py-2.5 rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] flex items-center justify-between gap-2 text-xs font-sans text-[#181715] shadow-2xs animate-in fade-in duration-150">
-                <span className="font-medium leading-snug">
-                  {importFeedback.added > 0 && importFeedback.skipped > 0
-                    ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'} (${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'duplicate' : 'duplicates'} skipped).`
-                    : importFeedback.added > 0
-                    ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'}.`
-                    : `No new parts added — ${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'part' : 'parts'} skipped (already in this lesson).`}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setImportFeedback(null)}
-                  className="p-1.5 text-[#78716C] hover:text-[#181715] rounded-lg transition-colors cursor-pointer flex-shrink-0"
-                  aria-label="Dismiss notice"
-                >
-                  <X size={14} />
-                </button>
-              </div>
-            )}
+            {/* Footer Composer & Import Trigger */}
+            <div className="bg-[#F9F7F2] border-t border-[#EFECE6] p-3 sm:p-3.5 flex flex-col gap-2">
+              {importFeedback && (
+                <div className="px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] flex items-center justify-between gap-2 text-xs font-sans text-[#181715] animate-in fade-in duration-150">
+                  <span className="font-medium leading-snug">
+                    {importFeedback.added > 0 && importFeedback.skipped > 0
+                      ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'} (${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'duplicate' : 'duplicates'} skipped).`
+                      : importFeedback.added > 0
+                      ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'}.`
+                      : `No new parts added — ${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'part' : 'parts'} skipped (already in this lesson).`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setImportFeedback(null)}
+                    className="p-1.5 text-[#78716C] hover:text-[#181715] rounded-lg transition-colors cursor-pointer flex-shrink-0"
+                    aria-label="Dismiss notice"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              )}
 
-            {/* Add Part Section: Single input + Even 2-column action row */}
-            <div className="flex flex-col gap-2 pt-0.5">
               <form onSubmit={handleAddPart} className="flex gap-2 items-center">
                 <input
                   type="text"
                   value={newPartName}
                   onChange={(e) => setNewPartName(e.target.value)}
                   placeholder={`Add single part (e.g. Part ${parts.length + 1})...`}
-                  className="flex-1 min-w-0 font-sans text-xs px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] focus:outline-none focus:border-[#181715] shadow-2xs text-[#181715] transition-all placeholder:text-[#78716C]"
+                  className="flex-1 min-w-0 font-sans text-xs px-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] focus:outline-none focus:border-[#181715] text-[#181715] transition-all placeholder:text-[#78716C]"
                 />
                 <button
                   type="submit"
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-semibold shadow-2xs inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all whitespace-nowrap flex-shrink-0"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all whitespace-nowrap flex-shrink-0"
                 >
                   <Plus size={14} strokeWidth={2.4} />
                   <span>Add Part</span>
                 </button>
               </form>
 
-              {/* Import from Telegram full-width trigger */}
               <button
                 type="button"
                 onClick={() => {
                   setImportFeedback(null);
                   openOverlay('curriculum-telegram-import', { lessonId: lesson.id });
                 }}
-                className="w-full min-h-[40px] px-3 py-2 text-xs font-sans font-semibold rounded-xl border bg-[#FFFDF9] text-[#181715] border-[#E4E0D8] hover:bg-[#EDEAE2] shadow-2xs transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.99]"
+                className="w-full min-h-[40px] px-3 py-2 text-xs font-sans font-semibold rounded-xl border bg-[#FFFDF9] text-[#181715] border-[#E4E0D8] hover:bg-[#EDEAE2] transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-[0.99]"
                 title="Paste a Telegram post to create parts at once"
               >
                 <Send size={13} />
@@ -1433,6 +1482,114 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
                 </>
               )}
+            </form>
+          </div>
+        </div>
+      )}
+      {/* Part Options & Edit Sheet */}
+      {activePart && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActivePartId(null);
+          }}
+        >
+          <div
+            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+              <div className="flex items-center gap-2 min-w-0">
+                <Pencil size={16} className="text-[#181715] flex-shrink-0" />
+                <h3 className="font-sans text-base font-extrabold text-[#181715] truncate m-0">
+                  Edit Part
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePartId(null)}
+                className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSavePartDetails} className="flex flex-col gap-3.5">
+              <div>
+                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                  Part Name
+                </label>
+                <input
+                  type="text"
+                  value={partFormName}
+                  onChange={(e) => setPartFormName(e.target.value)}
+                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                  placeholder="e.g. Day 01"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                  Topic Subtitle
+                </label>
+                <input
+                  type="text"
+                  value={partFormTitle}
+                  onChange={(e) => setPartFormTitle(e.target.value)}
+                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                  placeholder="Optional description or topic..."
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                  Video Link
+                </label>
+                <div className="relative flex items-center">
+                  <Link2 size={14} className="absolute left-3 text-[#78716C] pointer-events-none" />
+                  <input
+                    type="url"
+                    value={partFormLink}
+                    onChange={(e) => setPartFormLink(e.target.value)}
+                    className="w-full font-sans text-xs pl-8 pr-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                    placeholder="https://..."
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-[#EFECE6]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDeletePart(activePart.id);
+                    setActivePartId(null);
+                  }}
+                  className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-sans font-semibold text-[#DC2626] hover:bg-red-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 size={14} />
+                  <span>Delete</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActivePartId(null)}
+                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!partFormName.trim()}
+                    className="min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
             </form>
           </div>
         </div>
