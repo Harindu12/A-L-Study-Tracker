@@ -90,8 +90,10 @@ const cleanState = (raw: any): AppState => {
     const hasExistingParts = Array.isArray(l.parts) && l.parts.length > 0;
 
     if (hasExistingParts) {
+      const legacyAllPastPaper = l.parts.length > 0 && l.parts.every((p: any) => !!p.pastPaper);
       return {
         ...l,
+        pastPaperDone: typeof l.pastPaperDone === 'boolean' ? l.pastPaperDone : legacyAllPastPaper,
         parts: l.parts.map((p: any) => ({
           id: typeof p.id === 'string' ? p.id : Math.random().toString(36).slice(2, 10),
           name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Part',
@@ -104,10 +106,10 @@ const cleanState = (raw: any): AppState => {
     }
 
     // Migration Case 1: Old lesson that was marked complete under the old simple checkbox system
-    // Preserve its completion by giving it a default part marked watched and pastPaper done
     if (l.done) {
       return {
         ...l,
+        pastPaperDone: typeof l.pastPaperDone === 'boolean' ? l.pastPaperDone : true,
         parts: [
           {
             id: Math.random().toString(36).slice(2, 10),
@@ -124,6 +126,7 @@ const cleanState = (raw: any): AppState => {
     // and to ensure accurate video/part counts
     return {
       ...l,
+      pastPaperDone: typeof l.pastPaperDone === 'boolean' ? l.pastPaperDone : false,
       parts: [
         {
           id: Math.random().toString(36).slice(2, 10),
@@ -287,7 +290,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       const lesson = prev.lessons.find((l) => l.id === id);
       if (!lesson) return prev;
 
-      const allPartsComplete = parts.length > 0 && parts.every((p) => p.watched && p.pastPaper);
+      const allPartsComplete = parts.length > 0 && parts.every((p) => p.watched);
 
       // Auto-mark done if all parts complete and not already done
       if (allPartsComplete && !lesson.done) {
@@ -348,16 +351,16 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       const lesson = prev.lessons.find((l) => l.id === id);
       if (!lesson) return prev;
 
-      // Ensure parts reflect the completed status
+      // Ensure parts reflect the watched status
       const updatedParts =
         lesson.parts && lesson.parts.length > 0
-          ? lesson.parts.map((p) => ({ ...p, watched: true, pastPaper: true }))
+          ? lesson.parts.map((p) => ({ ...p, watched: true }))
           : [
               {
                 id: Math.random().toString(36).slice(2, 10),
                 name: 'Full lesson',
                 watched: true,
-                pastPaper: true,
+                pastPaper: false,
               },
             ];
 

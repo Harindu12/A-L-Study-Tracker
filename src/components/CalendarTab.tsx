@@ -132,7 +132,6 @@ interface AgendaTask {
   subjectId?: string;
   lessonId?: string;
   partId?: string;
-  pastPaperDone?: boolean;
 }
 
 function useLongPressTask(
@@ -238,20 +237,16 @@ function useLongPressTask(
 interface AgendaTaskRowProps {
   task: AgendaTask;
   onToggle: (task: AgendaTask) => void;
-  onTogglePastPaper: (task: AgendaTask) => void;
   onLongPress: (task: AgendaTask) => void;
 }
 
 const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
   task,
   onToggle,
-  onTogglePastPaper,
   onLongPress,
 }) => {
   const interactionProps = useLongPressTask(task, onToggle, onLongPress);
-  const isSubjectWithPart = task.source === 'subject' && !!task.partId;
   const isWatched = task.done;
-  const isPastPaper = !!task.pastPaperDone;
 
   return (
     <div
@@ -316,72 +311,30 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
           </div>
         </div>
 
-        {/* Unboxed Metadata + Interactive Step 2 Past Paper Toggle */}
-        <div className="flex items-center justify-between gap-2 flex-wrap mt-1">
-          <div className="flex items-center gap-1.5 flex-wrap text-xs font-sans text-[#78716C] tabular-nums">
+        {/* Unboxed Metadata: Subject · Time · Duration */}
+        <div className="flex items-center gap-1.5 flex-wrap text-xs font-sans text-[#78716C] tabular-nums mt-1">
+          <span
+            className="inline-flex items-center gap-1.5 font-semibold"
+            style={{ color: task.accentColor }}
+          >
             <span
-              className="inline-flex items-center gap-1.5 font-semibold"
-              style={{ color: task.accentColor }}
-            >
-              <span
-                className="w-2 h-2 rounded-[3px] flex-shrink-0"
-                style={{ backgroundColor: task.accentColor }}
-                aria-hidden="true"
-              />
-              <span>{task.subjectLabel}</span>
+              className="w-2 h-2 rounded-[3px] flex-shrink-0"
+              style={{ backgroundColor: task.accentColor }}
+              aria-hidden="true"
+            />
+            <span>{task.subjectLabel}</span>
+          </span>
+          {task.timeRangeLabel && (
+            <span className="sm:hidden inline-flex items-center gap-1.5">
+              <span aria-hidden="true">·</span>
+              <span>{task.timeRangeLabel}</span>
             </span>
-            {task.timeRangeLabel && (
-              <span className="sm:hidden inline-flex items-center gap-1.5">
-                <span aria-hidden="true">·</span>
-                <span>{task.timeRangeLabel}</span>
-              </span>
-            )}
-            {task.duration && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{task.duration}</span>
-              </>
-            )}
-          </div>
-
-          {isSubjectWithPart && (
-            <button
-              type="button"
-              disabled={!isWatched}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (isWatched) {
-                  onTogglePastPaper(task);
-                }
-              }}
-              className={`min-h-[26px] inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-[11px] font-sans font-semibold border transition-colors flex-shrink-0 ${
-                !isWatched
-                  ? 'bg-[#F6F4EF] text-[#A8A29E] border-[#EFECE6] cursor-not-allowed'
-                  : isPastPaper
-                  ? 'bg-[#EEF6F2] text-[#3D7F63] border-[#CFE3D8] hover:bg-[#E4F0EA] cursor-pointer'
-                  : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:border-[#181715] hover:text-[#181715] cursor-pointer'
-              }`}
-              title={
-                !isWatched
-                  ? 'Mark "Watched" first to unlock Past Paper'
-                  : isPastPaper
-                  ? 'Past Paper done (click to toggle)'
-                  : 'Mark Past Paper done'
-              }
-            >
-              <span
-                className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center flex-shrink-0 ${
-                  !isWatched
-                    ? 'border-[#D6D1C7] bg-[#FFFDF9]'
-                    : isPastPaper
-                    ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
-                    : 'border-[#C8C3B8] bg-[#FFFDF9]'
-                }`}
-              >
-                {isWatched && isPastPaper && <Check size={9} strokeWidth={3.5} />}
-              </span>
-              <span>Past paper</span>
-            </button>
+          )}
+          {task.duration && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{task.duration}</span>
+            </>
           )}
         </div>
       </div>
@@ -409,7 +362,6 @@ interface TimelineTaskCardProps {
   isSwapTarget?: boolean;
   previewShiftPx?: number;
   onToggle: (task: AgendaTask) => void;
-  onTogglePastPaper: (task: AgendaTask) => void;
   onOpenMenu: (task: AgendaTask) => void;
   onGripPointerDown: (e: React.PointerEvent, task: AgendaTask) => void;
 }
@@ -422,15 +374,12 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   isSwapTarget = false,
   previewShiftPx = 0,
   onToggle,
-  onTogglePastPaper,
   onOpenMenu,
   onGripPointerDown,
 }) => {
   const isWatched = task.done;
-  const isSubjectWithPart = task.source === 'subject' && !!task.partId;
-  const isPastPaper = !!task.pastPaperDone;
-  const isTall = heightPx >= 108;
-  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 122;
+  const isTall = heightPx >= 104;
+  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 112;
 
   const cardSurfaceStyle: React.CSSProperties = isWatched
     ? {
@@ -452,51 +401,6 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           ? `0 0 0 1px ${task.softPalette.accent}40, inset 0 1px 0 rgba(255,255,255,0.75)`
           : 'inset 0 1px 0 rgba(255,255,255,0.75), 0 1px 2px rgba(24,23,21,0.03)',
       };
-
-  const renderPastPaperToggle = (compact: boolean) => {
-    if (!isSubjectWithPart) return null;
-    return (
-      <button
-        type="button"
-        disabled={!isWatched}
-        onClick={(e) => {
-          e.stopPropagation();
-          if (isWatched) {
-            onTogglePastPaper(task);
-          }
-        }}
-        title={
-          !isWatched
-            ? 'Mark "Watched" first to unlock Past Paper'
-            : isPastPaper
-            ? 'Past Paper done (tap to toggle)'
-            : 'Tap to mark Past Paper done'
-        }
-        className={`relative after:absolute after:-inset-1.5 inline-flex items-center gap-1.5 rounded-md font-sans transition-colors flex-shrink-0 ${
-          compact ? 'min-h-[22px] px-1 text-[11px]' : 'min-h-[26px] px-1.5 py-0.5 text-[11.5px]'
-        } ${
-          !isWatched
-            ? 'text-[#A8A29E] cursor-not-allowed'
-            : isPastPaper
-            ? 'text-[#3D7F63] font-semibold hover:bg-[#3D7F63]/10 cursor-pointer'
-            : 'text-[#57534E] font-medium hover:text-[#181715] hover:bg-[#181715]/5 cursor-pointer'
-        }`}
-      >
-        <span
-          className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center flex-shrink-0 ${
-            !isWatched
-              ? 'border-[#D6D1C7] bg-[#FFFDF9]/80'
-              : isPastPaper
-              ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
-              : 'border-[#B8B2A6] bg-[#FFFDF9]/80'
-          }`}
-        >
-          {isWatched && isPastPaper && <Check size={9} strokeWidth={3.5} />}
-        </span>
-        <span className="whitespace-nowrap">Past Paper</span>
-      </button>
-    );
-  };
 
   return (
     <div
@@ -533,131 +437,101 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         ...cardSurfaceStyle,
       }}
       className={`absolute rounded-xl border px-2 sm:px-3 ${
-        isTall ? 'py-2.5' : 'py-1.5'
-      } flex flex-col justify-between cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
+        isTall ? 'py-2.5' : 'py-2'
+      } flex items-start gap-1.5 sm:gap-2 cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
     >
-      {/* Top Row: Grip + Subject Icon + Full-Width Lesson Title & Line 2 Metadata + Right Check Circle */}
-      <div className="flex items-start gap-1.5 sm:gap-2 min-w-0">
-        {/* Drag Grip Handle (>= 40px height, touch-none so mobile drags cleanly) */}
-        <button
-          type="button"
-          onPointerDown={(e) => onGripPointerDown(e, task)}
-          onClick={(e) => e.stopPropagation()}
-          aria-label={`Drag to reorder ${task.title}`}
-          title="Drag to reorder"
-          className="w-5 sm:w-6 h-10 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors"
-        >
-          <GripVertical size={14} />
-        </button>
+      {/* Drag Grip Handle (>= 40px height, touch-none so mobile drags cleanly) */}
+      <button
+        type="button"
+        onPointerDown={(e) => onGripPointerDown(e, task)}
+        onClick={(e) => e.stopPropagation()}
+        aria-label={`Drag to reorder ${task.title}`}
+        title="Drag to reorder"
+        className="w-5 sm:w-6 h-10 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors"
+      >
+        <GripVertical size={14} />
+      </button>
 
-        {/* Soft Subject / Category Icon Emblem */}
-        <div
-          className="w-8 h-8 rounded-[10px] border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors"
-          style={{
-            backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
-            borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
-            color: isWatched ? '#9C968D' : task.softPalette.accent,
-            boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
-          }}
-          aria-hidden="true"
-        >
-          {renderTaskSubjectIcon(task, 15)}
-        </div>
-
-        {/* Center Stack: Line 1 Lesson Name (Full Width), Line 2 Subject · Duration, Line 3 Time Range (on tall blocks) */}
-        <div className="flex-1 min-w-0 pt-0.5">
-          <h3
-            className={`font-sans font-semibold text-[13px] sm:text-[13.5px] leading-snug tracking-tight m-0 min-w-0 ${
-              isTall ? 'line-clamp-2 break-words' : 'truncate'
-            } ${isWatched ? 'line-through text-[#78716C]' : 'text-[#181715]'}`}
-          >
-            {task.title}
-          </h3>
-
-          {/* Line 2: Subject Name + Duration */}
-          <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
-            <span
-              className="font-semibold truncate"
-              style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
-            >
-              {task.subjectLabel}
-            </span>
-
-            {task.duration && (
-              <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
-                · {task.duration}
-              </span>
-            )}
-          </div>
-
-          {/* Line 3 (Tall blocks >= 108px): Dedicated Time Range line + optional note */}
-          {isTall && task.timeRangeLabel && (
-            <p
-              className={`text-[11px] font-sans font-medium tabular-nums leading-tight mt-1 m-0 ${
-                isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'
-              }`}
-            >
-              {task.timeRangeLabel}
-            </p>
-          )}
-
-          {showDetail && (
-            <p className="text-[11px] font-sans text-[#6D675E] leading-snug line-clamp-2 mt-1 m-0">
-              {task.detail}
-            </p>
-          )}
-        </div>
-
-        {/* Right Completion Check Circle (>= 40px tap target) */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggle(task);
-          }}
-          className="w-10 h-10 -mr-2 -mt-1 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0"
-          aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
-          title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-        >
-          <span
-            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
-            style={{
-              borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
-              backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
-              color: '#FFFDF9',
-            }}
-          >
-            {isWatched && <Check size={10} strokeWidth={3} />}
-          </span>
-        </button>
+      {/* Soft Subject / Category Icon Emblem */}
+      <div
+        className="w-8 h-8 rounded-[10px] border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors"
+        style={{
+          backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
+          borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+          color: isWatched ? '#9C968D' : task.softPalette.accent,
+          boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
+        }}
+        aria-hidden="true"
+      >
+        {renderTaskSubjectIcon(task, 15)}
       </div>
 
-      {/* Bottom Row: On tall blocks, dedicated Past Paper footer; on compact blocks, Time Range + Past Paper aligned below */}
-      {isTall ? (
-        isSubjectWithPart && (
-          <div className="pt-1.5 pl-6 sm:pl-7 border-t border-[#181715]/[0.06] flex items-center justify-between gap-2">
-            {renderPastPaperToggle(false)}
-            <span className="text-[10.5px] font-sans text-[#8C857D] whitespace-nowrap">
-              {!isWatched ? 'Watch to unlock' : isPastPaper ? 'Past paper done' : 'Tap to complete'}
+      {/* Center Stack: Line 1 Lesson Name (Full Width), Line 2 Subject · Duration, Line 3 Time Range */}
+      <div className="flex-1 min-w-0 pt-0.5">
+        <h3
+          className={`font-sans font-semibold text-[13px] sm:text-[13.5px] leading-snug tracking-tight m-0 min-w-0 ${
+            isTall ? 'line-clamp-2 break-words' : 'truncate'
+          } ${isWatched ? 'line-through text-[#78716C]' : 'text-[#181715]'}`}
+        >
+          {task.title}
+        </h3>
+
+        {/* Line 2: Subject Name + Duration */}
+        <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
+          <span
+            className="font-semibold truncate"
+            style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
+          >
+            {task.subjectLabel}
+          </span>
+
+          {task.duration && (
+            <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
+              · {task.duration}
             </span>
-          </div>
-        )
-      ) : (
-        <div className="flex items-center justify-between gap-2 pl-6 sm:pl-7 pt-1 min-w-0">
-          {task.timeRangeLabel ? (
-            <span
-              className={`text-[11px] font-sans font-medium tabular-nums whitespace-nowrap truncate ${
-                isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'
-              }`}
-            >
-              {task.timeRangeLabel}
-            </span>
-          ) : (
-            <span />
           )}
-          {renderPastPaperToggle(true)}
         </div>
-      )}
+
+        {/* Line 3: Time Range on its own line below */}
+        {task.timeRangeLabel && (
+          <p
+            className={`text-[11px] font-sans font-medium tabular-nums leading-tight ${
+              isTall ? 'mt-1.5' : 'mt-1'
+            } m-0 ${isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'}`}
+          >
+            {task.timeRangeLabel}
+          </p>
+        )}
+
+        {showDetail && (
+          <p className="text-[11px] font-sans text-[#6D675E] leading-snug line-clamp-2 mt-1 m-0">
+            {task.detail}
+          </p>
+        )}
+      </div>
+
+      {/* Right Completion Check Circle (>= 40px tap target) */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle(task);
+        }}
+        className="w-10 h-10 -mr-2 -mt-1 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0"
+        aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
+        title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+      >
+        <span
+          className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+          style={{
+            borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
+            backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
+            color: '#FFFDF9',
+          }}
+        >
+          {isWatched && <Check size={10} strokeWidth={3} />}
+        </span>
+      </button>
     </div>
   );
 };
@@ -667,7 +541,6 @@ interface DayTimelineViewProps {
   isViewingToday: boolean;
   nowMinutes: number;
   onToggle: (task: AgendaTask) => void;
-  onTogglePastPaper: (task: AgendaTask) => void;
   onOpenMenu: (task: AgendaTask) => void;
   onReorderTaskTime: (
     draggedTask: AgendaTask,
@@ -681,7 +554,6 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   isViewingToday,
   nowMinutes,
   onToggle,
-  onTogglePastPaper,
   onOpenMenu,
   onReorderTaskTime,
 }) => {
@@ -1024,7 +896,6 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
                 isSwapTarget={isSwapTarget}
                 previewShiftPx={previewShiftPx}
                 onToggle={onToggle}
-                onTogglePastPaper={onTogglePastPaper}
                 onOpenMenu={handleCardOpenMenu}
                 onGripPointerDown={handleGripPointerDown}
               />
@@ -1272,7 +1143,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [newPartId, setNewPartId] = useState('');
   const [newSubjDuration, setNewSubjDuration] = useState('45 min');
   const [newSubjStudied, setNewSubjStudied] = useState(true);
-  const [newSubjPastPaper, setNewSubjPastPaper] = useState(false);
 
   // Action Sheet & Edit/Delete Modals
   const [actionTask, setActionTask] = useState<AgendaTask | null>(null);
@@ -1292,7 +1162,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [editPartId, setEditPartId] = useState('');
   const [editSubjDuration, setEditSubjDuration] = useState('45 min');
   const [editSubjStudied, setEditSubjStudied] = useState(false);
-  const [editSubjPastPaper, setEditSubjPastPaper] = useState(false);
 
   const activeTargetDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
   const currentTargetEntry: DailyEntry = dailyEntries[activeTargetDate] || {
@@ -1348,7 +1217,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       setEditLessonId(actionTask.lessonId || log?.lessonId || '');
       setEditPartId(actionTask.partId || log?.partId || '');
       setEditSubjStudied(actionTask.done);
-      setEditSubjPastPaper(actionTask.pastPaperDone || false);
       setEditSubjDuration(normalizeDuration(log?.duration || actionTask.duration, '45 min'));
       setEditStartTime(
         actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today)
@@ -1391,7 +1259,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             lessonId: editLessonId,
             partId: editPartId || undefined,
             studied: editSubjStudied,
-            pastPaper: editSubjPastPaper,
             startTime: editStartTime || undefined,
             duration: editSubjDuration,
           };
@@ -1404,7 +1271,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const lessonObj = lessons.find((l) => l.id === editLessonId);
         if (lessonObj && lessonObj.parts) {
           const updatedParts = lessonObj.parts.map((p) =>
-            p.id === editPartId ? { ...p, watched: editSubjStudied, pastPaper: editSubjPastPaper } : p
+            p.id === editPartId ? { ...p, watched: editSubjStudied } : p
           );
           updateLessonParts(editLessonId, updatedParts);
         }
@@ -1540,14 +1407,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const partName = part ? part.name : '';
 
         const isWatched = part ? !!part.watched : !!s.studied;
-        const isPastPaper = part ? !!part.pastPaper : !!s.pastPaper;
 
         const title = partName ? `${lessonName} · ${partName}` : lessonName;
         const softPalette = getSoftSubjectPaletteById(s.subjectId, subjects);
-        const durationStr = s.duration || (isPastPaper ? '60 min' : '45 min');
+        const durationStr = s.duration || '45 min';
         const durationMinutes = Math.max(
           15,
-          parseDurationToMinutes(durationStr) || (isPastPaper ? 60 : 45)
+          parseDurationToMinutes(durationStr) || 45
         );
         const startMinutes = parseStartTimeToMinutes(s.startTime);
         const startTime = startMinutes !== null ? minutesToHHMM(startMinutes) : undefined;
@@ -1560,7 +1426,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           originalId: s.id,
           date: dateStr,
           title,
-          subjectLabel: s.pastPaper && !partName ? `${subjName} · Past Paper` : subjName,
+          subjectLabel: subjName,
           duration: durationStr,
           startTime,
           startMinutes,
@@ -1572,7 +1438,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           subjectId: s.subjectId,
           lessonId: s.lessonId,
           partId: s.partId,
-          pastPaperDone: isPastPaper,
         });
       });
     }
@@ -1654,36 +1519,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
       const updatedSubjects = (targetEntry.subjects || []).map((s) =>
         s.id === task.originalId ? { ...s, studied: nextDone } : s
-      );
-      saveFn(targetDate, { ...targetEntry, subjects: updatedSubjects });
-    }
-  };
-
-  const handleToggleTaskPastPaper = (task: AgendaTask) => {
-    const nextPP = !task.pastPaperDone;
-
-    if (task.lessonId && task.partId) {
-      const lesson = lessons.find((l) => l.id === task.lessonId);
-      if (lesson && lesson.parts) {
-        const updatedParts = lesson.parts.map((p) =>
-          p.id === task.partId ? { ...p, pastPaper: nextPP } : p
-        );
-        updateLessonParts(task.lessonId, updatedParts);
-      }
-    }
-
-    const targetDate = task.date || selectedDate;
-    const targetEntry = dailyEntries[targetDate] || {
-      date: targetDate,
-      hours: [],
-      subjects: [],
-      teachback: '',
-      notes: '',
-    };
-    const saveFn = saveDailyEntry || updateDailyEntry;
-    if (typeof saveFn === 'function') {
-      const updatedSubjects = (targetEntry.subjects || []).map((s) =>
-        s.id === task.originalId ? { ...s, pastPaper: nextPP } : s
       );
       saveFn(targetDate, { ...targetEntry, subjects: updatedSubjects });
     }
@@ -1916,7 +1751,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         lessonId: newLessonId,
         partId: newPartId || undefined,
         studied: newSubjStudied,
-        pastPaper: newSubjPastPaper,
+        pastPaper: false,
         startTime: newTaskStartTime || undefined,
         duration: newSubjDuration,
       };
@@ -1935,7 +1770,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const lessonObj = lessons.find((l) => l.id === newLessonId);
         if (lessonObj && lessonObj.parts) {
           const updatedParts = lessonObj.parts.map((p) =>
-            p.id === newPartId ? { ...p, watched: newSubjStudied, pastPaper: newSubjPastPaper } : p
+            p.id === newPartId ? { ...p, watched: newSubjStudied } : p
           );
           updateLessonParts(newLessonId, updatedParts);
         }
@@ -2427,7 +2262,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                             key={task.id}
                             task={task}
                             onToggle={handleToggleTask}
-                            onTogglePastPaper={handleToggleTaskPastPaper}
                             onLongPress={handleTaskLongPress}
                           />
                         ))}
@@ -2441,7 +2275,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       isViewingToday={isViewingToday}
                       nowMinutes={nowMinutes}
                       onToggle={handleToggleTask}
-                      onTogglePastPaper={handleToggleTaskPastPaper}
                       onOpenMenu={handleTaskLongPress}
                       onReorderTaskTime={handleReorderTimelineTask}
                     />
@@ -2466,7 +2299,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     key={task.id}
                     task={task}
                     onToggle={handleToggleTask}
-                    onTogglePastPaper={handleToggleTaskPastPaper}
                     onLongPress={handleTaskLongPress}
                   />
                 ))}
@@ -2870,7 +2702,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                   if (initialPartId) {
                                     const pObj = parts.find((p) => p.id === initialPartId);
                                     setNewSubjStudied(pObj ? !!pObj.watched : false);
-                                    setNewSubjPastPaper(pObj ? !!pObj.pastPaper : false);
                                   }
                                 }}
                                 className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
@@ -2932,7 +2763,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         const pObj = lessonParts.find((p) => p.id === pId);
                                         if (pObj) {
                                           setNewSubjStudied(pObj.watched);
-                                          setNewSubjPastPaper(pObj.pastPaper);
                                         }
                                       }}
                                       className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
@@ -2940,8 +2770,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                       <option value="">-- Choose Part --</option>
                                       {lessonParts.map((p) => (
                                         <option key={p.id} value={p.id}>
-                                          {p.name} {p.watched ? '✓ (Watched)' : '(Unwatched)'}{' '}
-                                          {p.pastPaper ? '· PP Done' : ''}
+                                          {p.name} {p.watched ? '✓ (Watched)' : '(Unwatched)'}
                                         </option>
                                       ))}
                                     </select>
@@ -2994,22 +2823,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         />
                         Watched / Done
                       </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-sans font-medium text-[#181715]">
-                        <input
-                          type="checkbox"
-                          checked={newSubjPastPaper}
-                          onChange={(e) => {
-                            const checked = e.target.checked;
-                            setNewSubjPastPaper(checked);
-                            if (checked && newSubjDuration === '45 min') {
-                              setNewSubjDuration('1 hr');
-                            }
-                          }}
-                          className="rounded accent-[#181715]"
-                        />
-                        Past Paper Done
-                      </label>
                     </div>
                   </>
                 )}
@@ -3042,9 +2855,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         typeof document !== 'undefined' &&
         (() => {
           const liveActionTask = displayedTasks.find((t) => t.id === actionTask.id) || actionTask;
-          const isSubjectWithPart = liveActionTask.source === 'subject' && !!liveActionTask.partId;
           const isWatched = liveActionTask.done;
-          const isPastPaper = !!liveActionTask.pastPaperDone;
 
           return createPortal(
             <div
@@ -3126,50 +2937,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       </div>
                     </div>
                   </button>
-
-                  {/* Quick Toggle: Past Paper Done (for subject lesson parts) */}
-                  {isSubjectWithPart && (
-                    <button
-                      type="button"
-                      disabled={!isWatched}
-                      onClick={() => {
-                        if (isWatched) {
-                          handleToggleTaskPastPaper(liveActionTask);
-                        }
-                      }}
-                      className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors ${
-                        !isWatched
-                          ? 'border-[#EFECE6] bg-[#FAF8F4] opacity-60 cursor-not-allowed'
-                          : isPastPaper
-                          ? 'border-[#CFE3D8] bg-[#EEF6F2]/70 hover:bg-[#EEF6F2] cursor-pointer'
-                          : 'border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] cursor-pointer'
-                      }`}
-                    >
-                      <div
-                        className={`w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors ${
-                          !isWatched
-                            ? 'bg-[#F6F4EF] border-[#E4E0D8] text-[#A8A29E]'
-                            : isPastPaper
-                            ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
-                            : 'bg-[#F6F4EF] border-[#E4E0D8] text-[#78716C]'
-                        }`}
-                      >
-                        <Check size={16} strokeWidth={2.5} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-sans font-bold text-sm text-[#181715]">
-                          {isPastPaper ? 'Past Paper Done' : 'Mark Past Paper Done'}
-                        </div>
-                        <div className="text-xs font-sans text-[#78716C]">
-                          {!isWatched
-                            ? 'Mark "Watched" first to unlock'
-                            : isPastPaper
-                            ? 'Tap to unmark past paper'
-                            : 'Track past paper practice'}
-                        </div>
-                      </div>
-                    </button>
-                  )}
 
                   {liveActionTask.source !== 'revisit' && (
                     <button
@@ -3357,7 +3124,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         const pObj = lessonParts.find((p) => p.id === pId);
                                         if (pObj) {
                                           setEditSubjStudied(pObj.watched);
-                                          setEditSubjPastPaper(pObj.pastPaper);
                                         }
                                       }}
                                       className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
@@ -3365,8 +3131,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                       <option value="">-- Choose Part --</option>
                                       {lessonParts.map((p) => (
                                         <option key={p.id} value={p.id}>
-                                          {p.name} {p.watched ? '✓ (Watched)' : '(Unwatched)'}{' '}
-                                          {p.pastPaper ? '· PP Done' : ''}
+                                          {p.name} {p.watched ? '✓ (Watched)' : '(Unwatched)'}
                                         </option>
                                       ))}
                                     </select>
@@ -3418,16 +3183,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           className="rounded accent-[#181715]"
                         />
                         Watched / Done
-                      </label>
-
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-sans font-medium text-[#181715]">
-                        <input
-                          type="checkbox"
-                          checked={editSubjPastPaper}
-                          onChange={(e) => setEditSubjPastPaper(e.target.checked)}
-                          className="rounded accent-[#181715]"
-                        />
-                        Past Paper Done
                       </label>
                     </div>
                   </>

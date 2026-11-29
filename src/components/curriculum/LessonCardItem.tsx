@@ -195,9 +195,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 
   const parts = lesson.parts || [];
   const watchedPartsCount = parts.filter((p) => p.watched).length;
-  const completedPartsCount = parts.filter((p) => p.watched && p.pastPaper).length;
-  const allPartsComplete = parts.length > 0 && completedPartsCount === parts.length;
-  const isFullyComplete = lesson.done || (parts.length > 0 && watchedPartsCount === parts.length);
+  const allPartsComplete = parts.length > 0 && watchedPartsCount === parts.length;
+  const isFullyComplete = lesson.done || allPartsComplete;
 
   // Toggle done state directly
   const handleToggleDone = (e?: React.MouseEvent) => {
@@ -430,39 +429,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     }
   };
 
-  const handleTogglePastPaper = (partId: string, pastPaper: boolean) => {
-    const updated = parts.map((p) => (p.id === partId ? { ...p, pastPaper } : p));
-    updateLessonParts(lesson.id, updated);
-
-    // Sync to today's dailyEntry for real-time live activity tracking across tabs
-    const today = todayStr();
-    const currentEntry = dailyEntries[today] || {
-      date: today,
-      hours: [],
-      subjects: [],
-      teachback: '',
-      notes: '',
-    };
-    let updatedSubjects = [...(currentEntry.subjects || [])];
-    const existingIdx = updatedSubjects.findIndex((s) => s.lessonId === lesson.id && s.partId === partId);
-    if (existingIdx >= 0) {
-      updatedSubjects[existingIdx] = {
-        ...updatedSubjects[existingIdx],
-        pastPaper,
-      };
-    } else if (pastPaper) {
-      updatedSubjects.push({
-        id: Math.random().toString(36).slice(2, 10),
-        subjectId: lesson.subjectId,
-        lessonId: lesson.id,
-        partId,
-        studied: false,
-        pastPaper: true,
-      });
-    }
-    if (typeof saveDailyEntry === 'function') {
-      saveDailyEntry(today, { ...currentEntry, subjects: updatedSubjects });
-    }
+  const handleToggleLessonPastPaper = () => {
+    updateLesson(lesson.id, { pastPaperDone: !lesson.pastPaperDone });
   };
 
   const handleDeletePart = (partId: string) => {
@@ -560,8 +528,11 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             <h3 className="font-sans font-bold text-base text-[#181715] truncate leading-snug m-0">
               {lesson.name}
             </h3>
-            <p className="text-xs font-sans text-[#78716C] font-medium mt-0.5 tabular-nums m-0">
-              {watchedPartsCount} / {parts.length} parts
+            <p className="text-xs font-sans text-[#78716C] font-medium mt-0.5 tabular-nums truncate m-0">
+              <span>{watchedPartsCount} / {parts.length} parts</span>
+              {lesson.pastPaperDone && (
+                <span className="text-[#3D7F63] font-semibold"> · Past paper done</span>
+              )}
             </p>
           </div>
 
@@ -596,7 +567,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="bg-[#FFFDF9] border-t border-[#EFECE6] animate-in fade-in duration-150"
           >
-            {/* Checklist Header Strip with Aligned W & PP Columns */}
+            {/* Checklist Header Strip with Single Aligned Done Column */}
             <div className="bg-[#F9F7F2] border-b border-[#EFECE6] px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
                 <span className="text-[11px] font-sans font-bold uppercase tracking-wider text-[#78716C] flex items-center gap-1.5 tabular-nums">
@@ -610,11 +581,11 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     {allPartsComplete ? (
                       <span className="text-[11px] font-sans font-semibold text-[#16A34A] inline-flex items-center gap-1">
                         <Check size={12} strokeWidth={2.75} />
-                        <span>All complete</span>
+                        <span>All watched</span>
                       </span>
                     ) : (
                       <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums">
-                        {completedPartsCount}/{parts.length} done
+                        {watchedPartsCount}/{parts.length} watched
                       </span>
                     )}
                   </>
@@ -625,15 +596,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 <div className="flex items-center flex-shrink-0 -mr-1 select-none" aria-hidden="true">
                   <span
                     className="w-10 text-center text-[10.5px] font-sans font-bold uppercase tracking-wider text-[#78716C]"
-                    title="Watched"
+                    title="Watched / Done"
                   >
-                    W
-                  </span>
-                  <span
-                    className="w-10 text-center text-[10.5px] font-sans font-bold uppercase tracking-wider text-[#78716C]"
-                    title="Past paper done"
-                  >
-                    PP
+                    Done
                   </span>
                   <span className="w-8 sm:w-9" />
                 </div>
@@ -648,7 +613,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             ) : (
               <div className="divide-y divide-[#EFECE6]">
                 {parts.map((part, index) => {
-                  const isPartComplete = part.watched && part.pastPaper;
+                  const isPartComplete = part.watched;
                   const isEditingName = editingPartNames[part.id] !== undefined;
                   const displayName = isEditingName ? editingPartNames[part.id] : part.name;
                   const safeVideoLink = isValidHttpUrl(part.videoLink) ? part.videoLink!.trim() : '';
@@ -748,45 +713,25 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                         )}
                       </div>
 
-                      {/* Right Aligned Checklist Controls: W + PP + Row Options */}
+                      {/* Right Aligned Checklist Controls: Single Done Checkbox + Row Options */}
                       <div className="flex items-center flex-shrink-0 -mr-1 -my-0.5">
                         <button
                           type="button"
                           role="checkbox"
                           aria-checked={part.watched}
-                          aria-label={`Mark ${part.name} watched`}
-                          title="Watched"
+                          aria-label={`Mark ${part.name} done`}
+                          title={part.watched ? 'Done' : 'Mark done'}
                           onClick={() => handleToggleWatched(part.id, !part.watched)}
                           className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
                         >
                           <span
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border text-[10px] font-sans font-bold tabular-nums ${
+                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border ${
                               part.watched
                                 ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
-                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-[#A8A29E] group-hover/check:border-[#181715] group-hover/check:text-[#57534E]'
+                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/check:border-[#181715]'
                             }`}
                           >
-                            {part.watched ? <Check size={14} strokeWidth={3} /> : 'W'}
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={part.pastPaper}
-                          aria-label={`Mark ${part.name} past paper done`}
-                          title="Past paper done"
-                          onClick={() => handleTogglePastPaper(part.id, !part.pastPaper)}
-                          className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
-                        >
-                          <span
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border text-[10px] font-sans font-bold tabular-nums ${
-                              part.pastPaper
-                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
-                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-[#A8A29E] group-hover/check:border-[#181715] group-hover/check:text-[#57534E]'
-                            }`}
-                          >
-                            {part.pastPaper ? <Check size={14} strokeWidth={3} /> : 'PP'}
+                            <Check size={14} strokeWidth={3} />
                           </span>
                         </button>
 
@@ -805,6 +750,41 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 })}
               </div>
             )}
+
+            {/* Single Lesson-Level Past Paper Toggle */}
+            <div className="border-t border-[#EFECE6] px-3 sm:px-4 py-1 bg-[#FAF8F4]">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={!!lesson.pastPaperDone}
+                onClick={handleToggleLessonPastPaper}
+                className="w-full min-h-[42px] flex items-center justify-between gap-3 py-1.5 text-left cursor-pointer select-none group/pp"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 transition-colors ${
+                      lesson.pastPaperDone
+                        ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
+                        : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/pp:border-[#181715]'
+                    }`}
+                  >
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                  <span
+                    className={`text-xs font-sans transition-colors ${
+                      lesson.pastPaperDone
+                        ? 'font-bold text-[#3D7F63]'
+                        : 'font-semibold text-[#57534E] group-hover/pp:text-[#181715]'
+                    }`}
+                  >
+                    Past paper done for this lesson
+                  </span>
+                </div>
+                <span className="text-[11px] font-sans text-[#78716C] flex-shrink-0">
+                  {lesson.pastPaperDone ? 'Completed' : 'Tap to mark'}
+                </span>
+              </button>
+            </div>
 
             {/* Footer Composer & Import Trigger */}
             <div className="bg-[#F9F7F2] border-t border-[#EFECE6] p-3 sm:p-3.5 flex flex-col gap-2">
@@ -956,6 +936,38 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
                   <div className="text-xs font-sans text-[#78716C]">
                     {lesson.done ? 'Reset completion status' : 'Complete lesson & schedule review reminders'}
+                  </div>
+                </div>
+              </button>
+
+              {/* Option 3: Toggle Lesson Past Paper Done */}
+              <button
+                type="button"
+                onClick={() => {
+                  setShowActionMenu(false);
+                  handleToggleLessonPastPaper();
+                }}
+                className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
+                  lesson.pastPaperDone
+                    ? 'border-[#CFE3D8] bg-[#EEF6F2]/70 hover:bg-[#EEF6F2]'
+                    : 'border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715]'
+                }`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
+                    lesson.pastPaperDone
+                      ? 'bg-[#3D7F63] text-[#FFFDF9]'
+                      : 'bg-[#F6F4EF] border border-[#E4E0D8] text-[#78716C]'
+                  }`}
+                >
+                  {lesson.pastPaperDone ? <Check size={18} strokeWidth={2.8} /> : <Circle size={18} />}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="font-sans font-bold text-sm text-[#181715]">
+                    {lesson.pastPaperDone ? 'Past Paper Done' : 'Mark Past Paper Done'}
+                  </div>
+                  <div className="text-xs font-sans text-[#78716C]">
+                    {lesson.pastPaperDone ? 'Tap to unmark lesson past paper' : 'Track past paper practice for this lesson'}
                   </div>
                 </div>
               </button>

@@ -10,7 +10,7 @@ export interface LessonPart {
   title?: string;
   videoLink?: string;
   watched: boolean;
-  pastPaper: boolean;
+  pastPaper?: boolean;
 }
 
 export interface Lesson {
@@ -18,6 +18,7 @@ export interface Lesson {
   subjectId: string;
   name: string;
   done: boolean;
+  pastPaperDone?: boolean;
   confidence?: 'L' | 'M' | 'H' | null;
   completedDate: string | null;
   parts?: LessonPart[];
