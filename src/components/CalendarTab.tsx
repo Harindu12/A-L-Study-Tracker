@@ -429,8 +429,8 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   const isWatched = task.done;
   const isSubjectWithPart = task.source === 'subject' && !!task.partId;
   const isPastPaper = !!task.pastPaperDone;
-  const isTall = heightPx >= 84;
-  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 94;
+  const isTall = heightPx >= 108;
+  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 122;
 
   const cardSurfaceStyle: React.CSSProperties = isWatched
     ? {
@@ -452,6 +452,51 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           ? `0 0 0 1px ${task.softPalette.accent}40, inset 0 1px 0 rgba(255,255,255,0.75)`
           : 'inset 0 1px 0 rgba(255,255,255,0.75), 0 1px 2px rgba(24,23,21,0.03)',
       };
+
+  const renderPastPaperToggle = (compact: boolean) => {
+    if (!isSubjectWithPart) return null;
+    return (
+      <button
+        type="button"
+        disabled={!isWatched}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (isWatched) {
+            onTogglePastPaper(task);
+          }
+        }}
+        title={
+          !isWatched
+            ? 'Mark "Watched" first to unlock Past Paper'
+            : isPastPaper
+            ? 'Past Paper done (tap to toggle)'
+            : 'Tap to mark Past Paper done'
+        }
+        className={`relative after:absolute after:-inset-1.5 inline-flex items-center gap-1.5 rounded-md font-sans transition-colors flex-shrink-0 ${
+          compact ? 'min-h-[22px] px-1 text-[11px]' : 'min-h-[26px] px-1.5 py-0.5 text-[11.5px]'
+        } ${
+          !isWatched
+            ? 'text-[#A8A29E] cursor-not-allowed'
+            : isPastPaper
+            ? 'text-[#3D7F63] font-semibold hover:bg-[#3D7F63]/10 cursor-pointer'
+            : 'text-[#57534E] font-medium hover:text-[#181715] hover:bg-[#181715]/5 cursor-pointer'
+        }`}
+      >
+        <span
+          className={`w-3.5 h-3.5 rounded-full border flex items-center justify-center flex-shrink-0 ${
+            !isWatched
+              ? 'border-[#D6D1C7] bg-[#FFFDF9]/80'
+              : isPastPaper
+              ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
+              : 'border-[#B8B2A6] bg-[#FFFDF9]/80'
+          }`}
+        >
+          {isWatched && isPastPaper && <Check size={9} strokeWidth={3.5} />}
+        </span>
+        <span className="whitespace-nowrap">Past Paper</span>
+      </button>
+    );
+  };
 
   return (
     <div
@@ -487,147 +532,132 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), top 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease',
         ...cardSurfaceStyle,
       }}
-      className={`absolute rounded-xl border px-2 sm:px-3 py-2 flex ${
-        isTall ? 'items-start pt-2.5' : 'items-center'
-      } gap-1.5 sm:gap-2 cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
+      className={`absolute rounded-xl border px-2 sm:px-3 ${
+        isTall ? 'py-2.5' : 'py-1.5'
+      } flex flex-col justify-between cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
     >
-      {/* Drag Grip Handle (>= 40px height, touch-none so mobile drags cleanly) */}
-      <button
-        type="button"
-        onPointerDown={(e) => onGripPointerDown(e, task)}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={`Drag to reorder ${task.title}`}
-        title="Drag to reorder"
-        className="w-6 h-10 -ml-1 flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors"
-      >
-        <GripVertical size={14} />
-      </button>
+      {/* Top Row: Grip + Subject Icon + Full-Width Lesson Title & Line 2 Metadata + Right Check Circle */}
+      <div className="flex items-start gap-1.5 sm:gap-2 min-w-0">
+        {/* Drag Grip Handle (>= 40px height, touch-none so mobile drags cleanly) */}
+        <button
+          type="button"
+          onPointerDown={(e) => onGripPointerDown(e, task)}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={`Drag to reorder ${task.title}`}
+          title="Drag to reorder"
+          className="w-5 sm:w-6 h-10 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors"
+        >
+          <GripVertical size={14} />
+        </button>
 
-      {/* Soft Subject / Category Icon Emblem */}
-      <div
-        className="w-8 h-8 rounded-[10px] border flex items-center justify-center flex-shrink-0 transition-colors"
-        style={{
-          backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
-          borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
-          color: isWatched ? '#9C968D' : task.softPalette.accent,
-          boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
-        }}
-        aria-hidden="true"
-      >
-        {renderTaskSubjectIcon(task, 15)}
-      </div>
+        {/* Soft Subject / Category Icon Emblem */}
+        <div
+          className="w-8 h-8 rounded-[10px] border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors"
+          style={{
+            backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
+            borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+            color: isWatched ? '#9C968D' : task.softPalette.accent,
+            boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
+          }}
+          aria-hidden="true"
+        >
+          {renderTaskSubjectIcon(task, 15)}
+        </div>
 
-      {/* Primary Info & Quiet Unboxed Metadata */}
-      <div className="flex-1 min-w-0">
-        <div className="flex items-baseline justify-between gap-2">
+        {/* Center Stack: Line 1 Lesson Name (Full Width), Line 2 Subject · Duration, Line 3 Time Range (on tall blocks) */}
+        <div className="flex-1 min-w-0 pt-0.5">
           <h3
-            className={`font-sans font-semibold text-[13px] leading-tight tracking-tight m-0 min-w-0 ${
-              heightPx < 78 ? 'truncate' : 'line-clamp-2 break-words'
+            className={`font-sans font-semibold text-[13px] sm:text-[13.5px] leading-snug tracking-tight m-0 min-w-0 ${
+              isTall ? 'line-clamp-2 break-words' : 'truncate'
             } ${isWatched ? 'line-through text-[#78716C]' : 'text-[#181715]'}`}
           >
             {task.title}
           </h3>
 
-          {task.timeRangeLabel && (
+          {/* Line 2: Subject Name + Duration */}
+          <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
             <span
-              className={`text-[11px] font-sans font-medium tabular-nums whitespace-nowrap flex-shrink-0 ${
+              className="font-semibold truncate"
+              style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
+            >
+              {task.subjectLabel}
+            </span>
+
+            {task.duration && (
+              <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
+                · {task.duration}
+              </span>
+            )}
+          </div>
+
+          {/* Line 3 (Tall blocks >= 108px): Dedicated Time Range line + optional note */}
+          {isTall && task.timeRangeLabel && (
+            <p
+              className={`text-[11px] font-sans font-medium tabular-nums leading-tight mt-1 m-0 ${
+                isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'
+              }`}
+            >
+              {task.timeRangeLabel}
+            </p>
+          )}
+
+          {showDetail && (
+            <p className="text-[11px] font-sans text-[#6D675E] leading-snug line-clamp-2 mt-1 m-0">
+              {task.detail}
+            </p>
+          )}
+        </div>
+
+        {/* Right Completion Check Circle (>= 40px tap target) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(task);
+          }}
+          className="w-10 h-10 -mr-2 -mt-1 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0"
+          aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
+          title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+        >
+          <span
+            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+            style={{
+              borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
+              backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
+              color: '#FFFDF9',
+            }}
+          >
+            {isWatched && <Check size={10} strokeWidth={3} />}
+          </span>
+        </button>
+      </div>
+
+      {/* Bottom Row: On tall blocks, dedicated Past Paper footer; on compact blocks, Time Range + Past Paper aligned below */}
+      {isTall ? (
+        isSubjectWithPart && (
+          <div className="pt-1.5 pl-6 sm:pl-7 border-t border-[#181715]/[0.06] flex items-center justify-between gap-2">
+            {renderPastPaperToggle(false)}
+            <span className="text-[10.5px] font-sans text-[#8C857D] whitespace-nowrap">
+              {!isWatched ? 'Watch to unlock' : isPastPaper ? 'Past paper done' : 'Tap to complete'}
+            </span>
+          </div>
+        )
+      ) : (
+        <div className="flex items-center justify-between gap-2 pl-6 sm:pl-7 pt-1 min-w-0">
+          {task.timeRangeLabel ? (
+            <span
+              className={`text-[11px] font-sans font-medium tabular-nums whitespace-nowrap truncate ${
                 isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'
               }`}
             >
               {task.timeRangeLabel}
             </span>
+          ) : (
+            <span />
           )}
+          {renderPastPaperToggle(true)}
         </div>
-
-        <div className="flex items-center gap-1.5 text-[11px] font-sans leading-tight mt-0.5 min-w-0">
-          <span
-            className="font-semibold truncate"
-            style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
-          >
-            {task.subjectLabel}
-          </span>
-
-          {task.duration && (
-            <span className="text-[#78716C] tabular-nums flex-shrink-0">
-              · {task.duration}
-            </span>
-          )}
-
-          {isSubjectWithPart && (
-            <>
-              <span className="text-[#C8C3B8] flex-shrink-0" aria-hidden="true">
-                ·
-              </span>
-              <button
-                type="button"
-                disabled={!isWatched}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isWatched) {
-                    onTogglePastPaper(task);
-                  }
-                }}
-                title={
-                  !isWatched
-                    ? 'Mark "Watched" first to unlock Past Paper'
-                    : isPastPaper
-                    ? 'Past Paper done (tap to toggle)'
-                    : 'Tap to mark Past Paper done'
-                }
-                className={`min-h-[24px] -my-1 px-1 rounded inline-flex items-center gap-1 flex-shrink-0 transition-colors ${
-                  !isWatched
-                    ? 'text-[#A8A29E] cursor-not-allowed'
-                    : isPastPaper
-                    ? 'text-[#3D7F63] font-semibold hover:bg-[#3D7F63]/10 cursor-pointer'
-                    : 'text-[#57534E] font-medium hover:text-[#181715] hover:bg-[#181715]/5 cursor-pointer'
-                }`}
-              >
-                <span
-                  className={`w-3 h-3 rounded-full border flex items-center justify-center flex-shrink-0 ${
-                    !isWatched
-                      ? 'border-[#D6D1C7]'
-                      : isPastPaper
-                      ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
-                      : 'border-[#B8B2A6]'
-                  }`}
-                >
-                  {isWatched && isPastPaper && <Check size={8} strokeWidth={3.5} />}
-                </span>
-                <span className="whitespace-nowrap">Past Paper</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        {showDetail && (
-          <p className="text-[11px] font-sans text-[#6D675E] leading-snug truncate mt-1 m-0">
-            {task.detail}
-          </p>
-        )}
-      </div>
-
-      {/* Right Completion Check Circle (>= 40px invisible tap target) */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggle(task);
-        }}
-        className="w-10 h-10 -mr-2 -my-1.5 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0"
-        aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
-        title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-      >
-        <span
-          className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
-          style={{
-            borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
-            backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
-            color: '#FFFDF9',
-          }}
-        >
-          {isWatched && <Check size={10} strokeWidth={3} />}
-        </span>
-      </button>
+      )}
     </div>
   );
 };
@@ -655,9 +685,9 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   onOpenMenu,
   onReorderTaskTime,
 }) => {
-  const PX_PER_HOUR = 72;
+  const PX_PER_HOUR = 78;
   const PX_PER_MIN = PX_PER_HOUR / 60;
-  const MIN_CARD_HEIGHT = 60;
+  const MIN_CARD_HEIGHT = 76;
   const GAP_PX = 5;
   const TOP_PAD = 10;
 
