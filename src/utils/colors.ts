@@ -93,8 +93,15 @@ export function getSoftSubjectPaletteById(
   return SOFT_COLOR_PALETTES[Math.abs(idx >= 0 ? idx : 0) % SOFT_COLOR_PALETTES.length];
 }
 
+export const SOFT_BREAK_PALETTE: SoftColorPalette = {
+  bg: '#F4F3EF',
+  border: '#DFDCD3',
+  accent: '#6B665D',
+};
+
 export function getSoftCategoryPalette(category?: string): SoftColorPalette {
   const normalized = (category || '').toLowerCase().trim();
+  if (normalized.includes('break')) return SOFT_BREAK_PALETTE;
   if (normalized.includes('past paper')) return SOFT_COLOR_PALETTES[0];
   if (normalized.includes('revision')) return SOFT_COLOR_PALETTES[3];
   if (normalized.includes('tuition')) return SOFT_COLOR_PALETTES[4];

@@ -49,6 +49,19 @@ export function parseDurationToMinutes(duration?: string | number): number {
 }
 
 /**
+ * Formats a minute count into a human-readable duration string like '15 min', '1 hr', or '1 hr 20 min'.
+ */
+export function formatMinutesAsDuration(totalMinutes: number): string {
+  const mins = Math.max(1, Math.round(totalMinutes));
+  if (mins < 60) {
+    return `${mins} min`;
+  }
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem === 0 ? `${hours} hr` : `${hours} hr ${rem} min`;
+}
+
+/**
  * Formats minutes studied into a bold number + unit pair.
  * Under 60 min -> minutes (e.g. "45" "min", "0" "min").
  * 60 min or above -> hours (e.g. "3.5" "hrs", "1" "hr", "2" "hrs").
@@ -102,10 +115,10 @@ export function calculateWeeklyStudiedMinutes(
   for (const dateStr of weekDays) {
     const dayEntry = dailyEntries[dateStr];
 
-    // 1. Hourly schedule blocks from dailyEntries
+    // 1. Hourly schedule blocks from dailyEntries (excluding Break blocks)
     if (dayEntry && Array.isArray(dayEntry.hours)) {
       for (const h of dayEntry.hours) {
-        if (h.done) {
+        if (h.done && h.category?.toLowerCase().trim() !== 'break') {
           const durationStr = (h as any).duration || '50 min';
           totalMinutes += parseDurationToMinutes(durationStr);
         }

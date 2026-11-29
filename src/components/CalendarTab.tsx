@@ -9,7 +9,7 @@ import {
   getSoftSubjectPaletteById,
   getSoftCategoryPalette,
 } from '../utils/colors';
-import { parseDurationToMinutes } from '../utils/duration';
+import { parseDurationToMinutes, formatMinutesAsDuration } from '../utils/duration';
 import {
   Plus,
   Check,
@@ -30,6 +30,7 @@ import {
   ArrowRight,
   RotateCcw,
   Clock,
+  Coffee,
   GripVertical,
   Atom,
   FlaskConical,
@@ -42,8 +43,7 @@ interface CalendarTabProps {
   onNavigateToRevisit?: () => void;
 }
 
-const DURATION_OPTIONS = ['30 min', '45 min', '50 min', '1 hr', '1.5 hr', '2 hr'] as const;
-const GENERAL_CATEGORIES = ['Study Block', 'Revision', 'Past Paper', 'Tuition', 'Notes'] as const;
+const GENERAL_CATEGORIES = ['Study Block', 'Revision', 'Past Paper', 'Tuition', 'Notes', 'Break'] as const;
 
 function parseStartTimeToMinutes(startTime?: string, legacyTime?: string): number | null {
   const raw = (startTime || legacyTime || '').trim();
@@ -110,6 +110,29 @@ function getDefaultStartTimeForDate(targetDate: string, todayDate: string): stri
     return `${String(nextHour).padStart(2, '0')}:00`;
   }
   return '09:00';
+}
+
+function shiftHHMM(hhmm: string, deltaMinutes: number): string {
+  const base = parseStartTimeToMinutes(hhmm);
+  if (base === null) return hhmm;
+  return minutesToHHMM(Math.max(0, Math.min(23 * 60 + 59, base + deltaMinutes)));
+}
+
+function getDurationMinutesFromRange(startHHMM: string, endHHMM: string): number | null {
+  const start = parseStartTimeToMinutes(startHHMM);
+  const end = parseStartTimeToMinutes(endHHMM);
+  if (start === null || end === null || end <= start) return null;
+  return end - start;
+}
+
+function preserveDurationOnStartShift(
+  nextStart: string,
+  prevStart: string,
+  prevEnd: string,
+  fallbackMins: number
+): string {
+  const activeDelta = getDurationMinutesFromRange(prevStart, prevEnd) ?? fallbackMins;
+  return shiftHHMM(nextStart, activeDelta);
 }
 
 interface AgendaTask {
@@ -343,7 +366,9 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
 };
 
 function renderTaskSubjectIcon(task: AgendaTask, size = 15): React.ReactNode {
+  if (task.category?.toLowerCase().includes('break')) return <Coffee size={size} strokeWidth={1.9} />;
   const hint = `${task.subjectLabel} ${task.category || ''}`.toLowerCase();
+  if (hint.includes('break')) return <Coffee size={size} strokeWidth={1.9} />;
   if (hint.includes('phys')) return <Atom size={size} strokeWidth={1.9} />;
   if (hint.includes('chem')) return <FlaskConical size={size} strokeWidth={1.9} />;
   if (hint.includes('math') || hint.includes('combined')) return <Calculator size={size} strokeWidth={1.9} />;
@@ -1203,12 +1228,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [newTaskStartTime, setNewTaskStartTime] = useState(() =>
     getDefaultStartTimeForDate(today, today)
   );
-  const [newTaskDuration, setNewTaskDuration] = useState('50 min');
+  const [newTaskEndTime, setNewTaskEndTime] = useState(() =>
+    shiftHHMM(getDefaultStartTimeForDate(today, today), 50)
+  );
 
   const [newSubjId, setNewSubjId] = useState('');
   const [newLessonId, setNewLessonId] = useState('');
   const [newPartId, setNewPartId] = useState('');
-  const [newSubjDuration, setNewSubjDuration] = useState('45 min');
+  const [newSubjEndTime, setNewSubjEndTime] = useState(() =>
+    shiftHHMM(getDefaultStartTimeForDate(today, today), 45)
+  );
   const [newSubjStudied, setNewSubjStudied] = useState(true);
 
   // Action Sheet & Edit/Delete Modals
@@ -1222,12 +1251,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [editTaskSubjectId, setEditTaskSubjectId] = useState('');
   const [editTaskCategory, setEditTaskCategory] = useState<string>('Study Block');
   const [editStartTime, setEditStartTime] = useState('09:00');
-  const [editTaskDuration, setEditTaskDuration] = useState('50 min');
+  const [editEndTime, setEditEndTime] = useState('09:50');
 
   const [editSubjId, setEditSubjId] = useState('');
   const [editLessonId, setEditLessonId] = useState('');
   const [editPartId, setEditPartId] = useState('');
-  const [editSubjDuration, setEditSubjDuration] = useState('45 min');
   const [editSubjStudied, setEditSubjStudied] = useState(false);
 
   const activeTargetDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
@@ -1239,10 +1267,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     notes: '',
   };
 
-  // Prefill smart default start time whenever Add modal opens
+  // Prefill smart default start and end times whenever Add modal opens
   useEffect(() => {
     if (isAddModalOpen) {
-      setNewTaskStartTime(getDefaultStartTimeForDate(activeTargetDate, today));
+      const defaultStart = getDefaultStartTimeForDate(activeTargetDate, today);
+      setNewTaskStartTime(defaultStart);
+      setNewTaskEndTime(shiftHHMM(defaultStart, newTaskCategory === 'Break' ? 15 : 50));
+      setNewSubjEndTime(shiftHHMM(defaultStart, 45));
     }
   }, [isAddModalOpen, activeTargetDate, today]);
 
@@ -1269,36 +1300,28 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     if (!actionTask) return;
     setIsActionMenuOpen(false);
 
-    const normalizeDuration = (val?: string, fallback = '45 min') => {
-      if (!val) return fallback;
-      if (val === '60 min') return '1 hr';
-      if (val === '90 min') return '1.5 hr';
-      if (val === '120 min') return '2 hr';
-      return (DURATION_OPTIONS as readonly string[]).includes(val) ? val : fallback;
-    };
+    const startVal = actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today);
 
     if (actionTask.source === 'subject') {
       const entry = dailyEntries[actionTask.date];
       const log = (entry?.subjects || []).find((s) => s.id === actionTask.originalId);
+      const durMins = Math.max(1, parseDurationToMinutes(log?.duration || actionTask.duration) || 45);
       setEditSubjId(actionTask.subjectId || log?.subjectId || '');
       setEditLessonId(actionTask.lessonId || log?.lessonId || '');
       setEditPartId(actionTask.partId || log?.partId || '');
       setEditSubjStudied(actionTask.done);
-      setEditSubjDuration(normalizeDuration(log?.duration || actionTask.duration, '45 min'));
-      setEditStartTime(
-        actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today)
-      );
+      setEditStartTime(startVal);
+      setEditEndTime(shiftHHMM(startVal, durMins));
     } else if (actionTask.source === 'hour') {
       const entry = dailyEntries[actionTask.date];
       const hourBlock = (entry?.hours || []).find((h) => h.id === actionTask.originalId);
+      const durMins = Math.max(1, parseDurationToMinutes(actionTask.duration || hourBlock?.duration) || 50);
       setEditTaskTitle(actionTask.title);
       setEditTaskDetail(actionTask.detail || '');
       setEditTaskSubjectId(hourBlock?.subjectId || actionTask.subjectId || '');
       setEditTaskCategory(hourBlock?.category || actionTask.category || 'Study Block');
-      setEditTaskDuration(normalizeDuration(actionTask.duration || hourBlock?.duration, '50 min'));
-      setEditStartTime(
-        actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today)
-      );
+      setEditStartTime(startVal);
+      setEditEndTime(shiftHHMM(startVal, durMins));
     }
 
     setIsEditModalOpen(true);
@@ -1307,6 +1330,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const handleSaveEditTask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!actionTask) return;
+    const computedDurationMins = getDurationMinutesFromRange(editStartTime, editEndTime);
+    if (computedDurationMins === null) return;
+    const formattedDuration = formatMinutesAsDuration(computedDurationMins);
+
     const targetDate = actionTask.date;
     const baseEntry = dailyEntries[targetDate] || {
       date: targetDate,
@@ -1327,7 +1354,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             partId: editPartId || undefined,
             studied: editSubjStudied,
             startTime: editStartTime || undefined,
-            duration: editSubjDuration,
+            duration: formattedDuration,
           };
         }
         return s;
@@ -1353,10 +1380,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           return {
             ...h,
             task: fullTaskStr,
-            subjectId: editTaskSubjectId || undefined,
+            subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
             category: editTaskCategory || undefined,
             startTime: editStartTime || undefined,
-            duration: editTaskDuration,
+            duration: formattedDuration,
           };
         }
         return h;
@@ -1412,22 +1439,29 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           ? subjects.find((s) => s.id === h.subjectId)
           : undefined;
 
-        const keywordSubj = !h.subjectId
-          ? subjects.find(
-              (s) =>
-                title.toLowerCase().includes(s.name.toLowerCase()) ||
-                (detail && detail.toLowerCase().includes(s.name.toLowerCase()))
-            )
-          : undefined;
-
-        const resolvedSubj = explicitSubj || keywordSubj;
         const category = h.category || 'Study Block';
+        const isBreak = category.toLowerCase().trim() === 'break';
 
-        const softPalette = resolvedSubj
+        const keywordSubj =
+          !h.subjectId && !isBreak
+            ? subjects.find(
+                (s) =>
+                  title.toLowerCase().includes(s.name.toLowerCase()) ||
+                  (detail && detail.toLowerCase().includes(s.name.toLowerCase()))
+              )
+            : undefined;
+
+        const resolvedSubj = isBreak ? undefined : explicitSubj || keywordSubj;
+
+        const softPalette = isBreak
+          ? getSoftCategoryPalette('break')
+          : resolvedSubj
           ? getSoftSubjectPaletteById(resolvedSubj.id, subjects)
           : getSoftCategoryPalette(category);
 
-        const subjectLabel = resolvedSubj
+        const subjectLabel = isBreak
+          ? 'Break'
+          : resolvedSubj
           ? category !== 'Study Block'
             ? `${resolvedSubj.name} · ${category}`
             : resolvedSubj.name
@@ -1435,8 +1469,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           ? 'General'
           : category;
 
-        const durationStr = h.duration || '50 min';
-        const durationMinutes = Math.max(15, parseDurationToMinutes(durationStr) || 50);
+        const durationStr = h.duration || (isBreak ? '15 min' : '50 min');
+        const durationMinutes = Math.max(1, parseDurationToMinutes(durationStr) || (isBreak ? 15 : 50));
         const startMinutes = parseStartTimeToMinutes(h.startTime, h.time);
         const startTime = startMinutes !== null ? minutesToHHMM(startMinutes) : undefined;
         const timeRangeLabel =
@@ -1479,7 +1513,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const softPalette = getSoftSubjectPaletteById(s.subjectId, subjects);
         const durationStr = s.duration || '45 min';
         const durationMinutes = Math.max(
-          15,
+          1,
           parseDurationToMinutes(durationStr) || 45
         );
         const startMinutes = parseStartTimeToMinutes(s.startTime);
@@ -1781,7 +1815,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     const targetDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
 
     if (addMode === 'task') {
-      if (!newTaskTitle.trim()) return;
+      const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime);
+      if (!newTaskTitle.trim() || rangeMins === null) return;
       const fullTaskStr = newTaskDetail.trim()
         ? `${newTaskTitle.trim()}: ${newTaskDetail.trim()}`
         : newTaskTitle.trim();
@@ -1790,10 +1825,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         id: uid(),
         task: fullTaskStr,
         done: false,
-        subjectId: newTaskSubjectId || undefined,
+        subjectId: newTaskCategory === 'Break' ? undefined : newTaskSubjectId || undefined,
         category: newTaskCategory || undefined,
         startTime: newTaskStartTime || undefined,
-        duration: newTaskDuration,
+        duration: formatMinutesAsDuration(rangeMins),
       };
 
       const baseEntry = dailyEntries[targetDate] || {
@@ -1811,7 +1846,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       setNewTaskCategory('Study Block');
       closeOverlay();
     } else {
-      if (!newSubjId || !newLessonId) return;
+      const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime);
+      if (!newSubjId || !newLessonId || rangeMins === null) return;
       const newLog: DailySubjectLog = {
         id: uid(),
         subjectId: newSubjId,
@@ -1820,7 +1856,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         studied: newSubjStudied,
         pastPaper: false,
         startTime: newTaskStartTime || undefined,
-        duration: newSubjDuration,
+        duration: formatMinutesAsDuration(rangeMins),
       };
 
       const baseEntry = dailyEntries[targetDate] || {
@@ -2629,9 +2665,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           Subject
                         </label>
                         <select
-                          value={newTaskSubjectId}
+                          value={newTaskCategory === 'Break' ? '' : newTaskSubjectId}
+                          disabled={newTaskCategory === 'Break'}
                           onChange={(e) => setNewTaskSubjectId(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715] disabled:opacity-60"
                         >
                           <option value="">General</option>
                           {subjects.map((s) => (
@@ -2648,7 +2685,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         </label>
                         <select
                           value={newTaskCategory}
-                          onChange={(e) => setNewTaskCategory(e.target.value)}
+                          onChange={(e) => {
+                            const nextCat = e.target.value;
+                            setNewTaskCategory(nextCat);
+                            if (nextCat === 'Break') {
+                              setNewTaskSubjectId('');
+                              if (!newTaskTitle.trim()) {
+                                setNewTaskTitle('Break');
+                              }
+                              setNewTaskEndTime(shiftHHMM(newTaskStartTime, 15));
+                            }
+                          }}
                           className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                         >
                           {GENERAL_CATEGORIES.map((cat) => (
@@ -2660,36 +2707,57 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Start Time
-                        </label>
-                        <input
-                          type="time"
-                          required
-                          value={newTaskStartTime}
-                          onChange={(e) => setNewTaskStartTime(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        />
-                      </div>
+                    <div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            Start Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={newTaskStartTime}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setNewTaskStartTime(nextStart);
+                              setNewTaskEndTime(
+                                preserveDurationOnStartShift(
+                                  nextStart,
+                                  newTaskStartTime,
+                                  newTaskEndTime,
+                                  newTaskCategory === 'Break' ? 15 : 50
+                                )
+                              );
+                            }}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Duration
-                        </label>
-                        <select
-                          value={newTaskDuration}
-                          onChange={(e) => setNewTaskDuration(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        >
-                          {DURATION_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            End Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={newTaskEndTime}
+                            onChange={(e) => setNewTaskEndTime(e.target.value)}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
                       </div>
+                      {(() => {
+                        const mins = getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime);
+                        return mins !== null ? (
+                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
+                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
+                            End time must be after start time
+                          </p>
+                        );
+                      })()}
                     </div>
                   </>
                 ) : (
@@ -2848,36 +2916,57 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         );
                       })()}
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Start Time
-                        </label>
-                        <input
-                          type="time"
-                          required
-                          value={newTaskStartTime}
-                          onChange={(e) => setNewTaskStartTime(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        />
-                      </div>
+                    <div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            Start Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={newTaskStartTime}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setNewTaskStartTime(nextStart);
+                              setNewSubjEndTime(
+                                preserveDurationOnStartShift(
+                                  nextStart,
+                                  newTaskStartTime,
+                                  newSubjEndTime,
+                                  45
+                                )
+                              );
+                            }}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Duration
-                        </label>
-                        <select
-                          value={newSubjDuration}
-                          onChange={(e) => setNewSubjDuration(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        >
-                          {DURATION_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            End Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={newSubjEndTime}
+                            onChange={(e) => setNewSubjEndTime(e.target.value)}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
                       </div>
+                      {(() => {
+                        const mins = getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime);
+                        return mins !== null ? (
+                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
+                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
+                            End time must be after start time
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-5 pt-2 border-t border-[#EFECE6]">
@@ -2898,12 +2987,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   <button
                     type="submit"
                     disabled={
-                      addMode === 'subject' &&
-                      (!newSubjId ||
-                        !newLessonId ||
-                        !newPartId ||
-                        lessons.filter((l) => l.subjectId === newSubjId).length === 0 ||
-                        (lessons.find((l) => l.id === newLessonId)?.parts || []).length === 0)
+                      addMode === 'task'
+                        ? getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
+                        : getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime) === null ||
+                          !newSubjId ||
+                          !newLessonId ||
+                          !newPartId ||
+                          lessons.filter((l) => l.subjectId === newSubjId).length === 0 ||
+                          (lessons.find((l) => l.id === newLessonId)?.parts || []).length === 0
                     }
                     className="w-full min-h-[44px] py-2.5 font-sans font-bold text-sm rounded-xl transition-colors cursor-pointer bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed"
                   >
@@ -3209,36 +3300,52 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         );
                       })()}
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Start Time
-                        </label>
-                        <input
-                          type="time"
-                          required
-                          value={editStartTime}
-                          onChange={(e) => setEditStartTime(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        />
-                      </div>
+                    <div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            Start Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={editStartTime}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setEditStartTime(nextStart);
+                              setEditEndTime(
+                                preserveDurationOnStartShift(nextStart, editStartTime, editEndTime, 45)
+                              );
+                            }}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Duration
-                        </label>
-                        <select
-                          value={editSubjDuration}
-                          onChange={(e) => setEditSubjDuration(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        >
-                          {DURATION_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            End Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={editEndTime}
+                            onChange={(e) => setEditEndTime(e.target.value)}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
                       </div>
+                      {(() => {
+                        const mins = getDurationMinutesFromRange(editStartTime, editEndTime);
+                        return mins !== null ? (
+                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
+                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
+                            End time must be after start time
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center gap-5 pt-2 border-t border-[#EFECE6]">
@@ -3289,9 +3396,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           Subject
                         </label>
                         <select
-                          value={editTaskSubjectId}
+                          value={editTaskCategory === 'Break' ? '' : editTaskSubjectId}
+                          disabled={editTaskCategory === 'Break'}
                           onChange={(e) => setEditTaskSubjectId(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715] disabled:opacity-60"
                         >
                           <option value="">General</option>
                           {subjects.map((s) => (
@@ -3308,7 +3416,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         </label>
                         <select
                           value={editTaskCategory}
-                          onChange={(e) => setEditTaskCategory(e.target.value)}
+                          onChange={(e) => {
+                            const nextCat = e.target.value;
+                            setEditTaskCategory(nextCat);
+                            if (nextCat === 'Break') {
+                              setEditTaskSubjectId('');
+                              if (!editTaskTitle.trim()) {
+                                setEditTaskTitle('Break');
+                              }
+                            }
+                          }}
                           className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                         >
                           {GENERAL_CATEGORIES.map((cat) => (
@@ -3320,36 +3437,52 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Start Time
-                        </label>
-                        <input
-                          type="time"
-                          required
-                          value={editStartTime}
-                          onChange={(e) => setEditStartTime(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        />
-                      </div>
+                    <div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            Start Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={editStartTime}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setEditStartTime(nextStart);
+                              setEditEndTime(
+                                preserveDurationOnStartShift(nextStart, editStartTime, editEndTime, 50)
+                              );
+                            }}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
 
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Duration
-                        </label>
-                        <select
-                          value={editTaskDuration}
-                          onChange={(e) => setEditTaskDuration(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        >
-                          {DURATION_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                        <div>
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                            End Time
+                          </label>
+                          <input
+                            type="time"
+                            required
+                            value={editEndTime}
+                            onChange={(e) => setEditEndTime(e.target.value)}
+                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
+                          />
+                        </div>
                       </div>
+                      {(() => {
+                        const mins = getDurationMinutesFromRange(editStartTime, editEndTime);
+                        return mins !== null ? (
+                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
+                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
+                            End time must be after start time
+                          </p>
+                        );
+                      })()}
                     </div>
                   </>
                 )}
@@ -3367,7 +3500,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </button>
                   <button
                     type="submit"
-                    className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                    disabled={getDurationMinutesFromRange(editStartTime, editEndTime) === null}
+                    className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     Save Changes
                   </button>
