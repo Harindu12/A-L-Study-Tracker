@@ -378,8 +378,9 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   onGripPointerDown,
 }) => {
   const isWatched = task.done;
+  const isCompact = heightPx < 64;
   const isTall = heightPx >= 104;
-  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 112;
+  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 122;
 
   const cardSurfaceStyle: React.CSSProperties = isWatched
     ? {
@@ -437,24 +438,28 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         ...cardSurfaceStyle,
       }}
       className={`absolute rounded-xl border px-2 sm:px-3 ${
-        isTall ? 'py-2.5' : 'py-2'
-      } flex items-start gap-1.5 sm:gap-2 cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
+        isCompact ? 'py-1 items-center' : isTall ? 'py-2.5 items-start' : 'py-2 items-start'
+      } flex gap-1.5 sm:gap-2 cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
     >
-      {/* Drag Grip Handle (>= 40px height, touch-none so mobile drags cleanly) */}
+      {/* Drag Grip Handle (touch-none so mobile drags cleanly) */}
       <button
         type="button"
         onPointerDown={(e) => onGripPointerDown(e, task)}
         onClick={(e) => e.stopPropagation()}
         aria-label={`Drag to reorder ${task.title}`}
         title="Drag to reorder"
-        className="w-5 sm:w-6 h-10 -ml-1 -mt-0.5 flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors"
+        className={`w-5 sm:w-6 ${
+          isCompact ? 'h-9 -ml-1' : 'h-10 -ml-1 -mt-0.5'
+        } flex items-center justify-center rounded-md text-[#A8A29E] hover:text-[#57534E] hover:bg-[#181715]/5 touch-none cursor-grab active:cursor-grabbing flex-shrink-0 transition-colors`}
       >
         <GripVertical size={14} />
       </button>
 
       {/* Soft Subject / Category Icon Emblem */}
       <div
-        className="w-8 h-8 rounded-[10px] border flex items-center justify-center flex-shrink-0 mt-0.5 transition-colors"
+        className={`${
+          isCompact ? 'w-7 h-7 rounded-[9px]' : 'w-8 h-8 rounded-[10px] mt-0.5'
+        } border flex items-center justify-center flex-shrink-0 transition-colors`}
         style={{
           backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
           borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
@@ -463,61 +468,92 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         }}
         aria-hidden="true"
       >
-        {renderTaskSubjectIcon(task, 15)}
+        {renderTaskSubjectIcon(task, isCompact ? 13 : 15)}
       </div>
 
-      {/* Center Stack: Line 1 Lesson Name (Full Width), Line 2 Subject · Duration, Line 3 Time Range */}
-      <div className="flex-1 min-w-0 pt-0.5">
+      {/* Center Content: Compact 2-line for <=35m blocks, 3-line stack for >=45m blocks */}
+      <div className={`flex-1 min-w-0 ${isCompact ? '' : 'pt-0.5'}`}>
         <h3
-          className={`font-sans font-semibold text-[13px] sm:text-[13.5px] leading-snug tracking-tight m-0 min-w-0 ${
-            isTall ? 'line-clamp-2 break-words' : 'truncate'
+          className={`font-sans font-semibold ${
+            isCompact ? 'text-[12.5px] sm:text-[13px] leading-tight truncate' : 'text-[13px] sm:text-[13.5px] leading-snug'
+          } tracking-tight m-0 min-w-0 ${
+            !isCompact && (isTall ? 'line-clamp-2 break-words' : 'truncate')
           } ${isWatched ? 'line-through text-[#78716C]' : 'text-[#181715]'}`}
         >
           {task.title}
         </h3>
 
-        {/* Line 2: Subject Name + Duration */}
-        <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
-          <span
-            className="font-semibold truncate"
-            style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
-          >
-            {task.subjectLabel}
-          </span>
-
-          {task.duration && (
-            <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
-              · {task.duration}
+        {isCompact ? (
+          <div className="flex items-center gap-1 text-[10.5px] sm:text-[11px] font-sans leading-tight mt-0.5 min-w-0 truncate">
+            <span
+              className="font-semibold truncate"
+              style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
+            >
+              {task.subjectLabel}
             </span>
-          )}
-        </div>
+            {task.duration && (
+              <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
+                · {task.duration}
+              </span>
+            )}
+            {task.timeRangeLabel && (
+              <span
+                className={`tabular-nums whitespace-nowrap truncate ${
+                  isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'
+                }`}
+              >
+                · {task.timeRangeLabel}
+              </span>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* Line 2: Subject Name + Duration */}
+            <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
+              <span
+                className="font-semibold truncate"
+                style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
+              >
+                {task.subjectLabel}
+              </span>
 
-        {/* Line 3: Time Range on its own line below */}
-        {task.timeRangeLabel && (
-          <p
-            className={`text-[11px] font-sans font-medium tabular-nums leading-tight ${
-              isTall ? 'mt-1.5' : 'mt-1'
-            } m-0 ${isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'}`}
-          >
-            {task.timeRangeLabel}
-          </p>
-        )}
+              {task.duration && (
+                <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
+                  · {task.duration}
+                </span>
+              )}
+            </div>
 
-        {showDetail && (
-          <p className="text-[11px] font-sans text-[#6D675E] leading-snug line-clamp-2 mt-1 m-0">
-            {task.detail}
-          </p>
+            {/* Line 3: Time Range on its own line below */}
+            {task.timeRangeLabel && (
+              <p
+                className={`text-[11px] font-sans font-medium tabular-nums leading-tight ${
+                  isTall ? 'mt-1.5' : 'mt-1'
+                } m-0 ${isWatched ? 'text-[#8C857D]' : 'text-[#6D675E]'}`}
+              >
+                {task.timeRangeLabel}
+              </p>
+            )}
+
+            {showDetail && (
+              <p className="text-[11px] font-sans text-[#6D675E] leading-snug line-clamp-2 mt-1 m-0">
+                {task.detail}
+              </p>
+            )}
+          </>
         )}
       </div>
 
-      {/* Right Completion Check Circle (>= 40px tap target) */}
+      {/* Right Completion Check Circle */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
           onToggle(task);
         }}
-        className="w-10 h-10 -mr-2 -mt-1 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0"
+        className={`${
+          isCompact ? 'w-9 h-9 -mr-1.5' : 'w-10 h-10 -mr-2 -mt-1'
+        } flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
         aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
         title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
       >
@@ -557,11 +593,11 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   onOpenMenu,
   onReorderTaskTime,
 }) => {
-  const PX_PER_HOUR = 78;
+  const PX_PER_HOUR = 100;
   const PX_PER_MIN = PX_PER_HOUR / 60;
-  const MIN_CARD_HEIGHT = 76;
-  const GAP_PX = 5;
-  const TOP_PAD = 10;
+  const MIN_CARD_HEIGHT = 44;
+  const GAP_PX = 4;
+  const TOP_PAD = 12;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef<boolean>(false);
@@ -637,7 +673,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
       const idealTop = TOP_PAD + ((task.startMinutes! - startHour * 60) / 60) * PX_PER_HOUR + 2;
       const topPx =
         prevBottomPx === -Infinity ? idealTop : Math.max(idealTop, prevBottomPx + GAP_PX);
-      const heightPx = Math.max(MIN_CARD_HEIGHT, task.durationMinutes * PX_PER_MIN - 4);
+      const heightPx = Math.max(MIN_CARD_HEIGHT, Math.round(task.durationMinutes * PX_PER_MIN - GAP_PX));
       prevBottomPx = topPx + heightPx;
       placed.push({ task, topPx, heightPx });
     }
@@ -787,60 +823,91 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     : null;
 
   return (
-    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl px-3 sm:px-4 py-2.5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl px-2.5 sm:px-4 py-2.5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
       <div
         ref={containerRef}
         className="relative"
         style={{ height: `${layout.totalHeightPx}px` }}
       >
-        {/* Hour Rail Labels & Horizontal Hairlines */}
+        {/* Continuous Vertical Rail Spine */}
+        <div
+          style={{
+            top: `${TOP_PAD}px`,
+            height: `${Math.max(0, (layout.endHour - layout.startHour) * PX_PER_HOUR)}px`,
+          }}
+          className="absolute left-[49px] sm:left-[57px] w-px bg-[#E4E0D8] pointer-events-none"
+          aria-hidden="true"
+        />
+
+        {/* Hour Rail Labels, Tick Marks & Half-Hour Dashed Guides */}
         {hoursList.map((h) => {
           const topPx = TOP_PAD + (h - layout.startHour) * PX_PER_HOUR;
           const h24 = h % 24;
           const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
           const meridiem = h24 >= 12 ? 'PM' : 'AM';
-          const showMeridiem = h === layout.startHour || h24 === 12 || h24 === 0;
+          const isNearLive = showLiveLine && Math.abs(nowMinutes - h * 60) <= 15;
+          const hasHalfHour = h < layout.endHour;
 
           return (
             <React.Fragment key={h}>
               <div
                 style={{ top: `${topPx - 7}px` }}
-                className="absolute left-0 w-[44px] sm:w-[52px] pr-2 text-right pointer-events-none select-none"
+                className={`absolute left-0 w-[44px] sm:w-[52px] pr-1.5 text-right pointer-events-none select-none transition-opacity ${
+                  isNearLive ? 'opacity-0' : 'opacity-100'
+                }`}
               >
-                <div className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums leading-none">
-                  {h12}:00
-                </div>
-                {showMeridiem && (
-                  <div className="text-[9px] font-sans font-semibold text-[#A8A29E] uppercase leading-none mt-0.5">
-                    {meridiem}
-                  </div>
-                )}
+                <span className="text-[11px] font-sans font-semibold text-[#57534E] tabular-nums leading-none">
+                  {h12}
+                </span>
+                <span className="text-[9.5px] font-sans font-semibold text-[#A8A29E] uppercase ml-0.5 leading-none">
+                  {meridiem}
+                </span>
               </div>
+
+              {/* Hour tick nub on spine + horizontal hairline */}
               <div
                 style={{ top: `${topPx}px` }}
-                className="absolute left-[48px] sm:left-[56px] right-0 border-t border-[#EFECE6] pointer-events-none"
+                className="absolute left-[46px] sm:left-[54px] w-[4px] h-px bg-[#D6D1C7] pointer-events-none"
               />
+              <div
+                style={{ top: `${topPx}px` }}
+                className="absolute left-[50px] sm:left-[58px] right-0 border-t border-[#EFECE6] pointer-events-none"
+              />
+
+              {/* Half-hour tick & faint dashed guide for 30-min task alignment */}
+              {hasHalfHour && (
+                <>
+                  <div
+                    style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
+                    className="absolute left-[47px] sm:left-[55px] w-[3px] h-px bg-[#E4E0D8] pointer-events-none"
+                  />
+                  <div
+                    style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
+                    className="absolute left-[50px] sm:left-[58px] right-0 border-t border-dashed border-[#EFECE6]/85 pointer-events-none"
+                  />
+                </>
+              )}
             </React.Fragment>
           );
         })}
 
-        {/* Live Current-Time Soft Rose Indicator (Today only) */}
+        {/* Non-Overlapping Live Current-Time Pill & Line (Today only) */}
         {showLiveLine && (
           <>
             <div
-              style={{ top: `${liveTopPx - 7}px` }}
-              className="absolute left-0 w-[44px] sm:w-[52px] pr-1.5 text-right z-30 pointer-events-none select-none"
+              style={{ top: `${liveTopPx - 9}px` }}
+              className="absolute left-0 w-[45px] sm:w-[53px] pr-1 text-right z-30 pointer-events-none select-none"
             >
-              <span className="inline-block bg-[#FFFDF9] px-1 rounded text-[11px] font-sans font-semibold text-[#C25954] tabular-nums leading-none">
+              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#C25954] text-[#FFFDF9] text-[10px] font-sans font-bold tabular-nums leading-none shadow-xs">
                 {liveClock}
               </span>
             </div>
             <div
-              style={{ top: `${liveTopPx - 3}px` }}
-              className="absolute left-[45px] sm:left-[53px] right-0 z-20 pointer-events-none flex items-center"
+              style={{ top: `${liveTopPx - 4}px` }}
+              className="absolute left-[45.5px] sm:left-[53.5px] right-0 z-20 pointer-events-none flex items-center"
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-[#C25954] flex-shrink-0" />
-              <span className="flex-1 h-[1.25px] bg-[#C25954]/65" />
+              <span className="w-2 h-2 rounded-full bg-[#C25954] ring-2 ring-[#FFFDF9] flex-shrink-0" />
+              <span className="flex-1 h-[1.5px] bg-[#C25954]/70" />
             </div>
           </>
         )}
@@ -850,7 +917,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
           <>
             <div
               style={{ top: `${dragPreviewTopPx - 9}px` }}
-              className="absolute left-0 w-[48px] sm:w-[56px] pr-1 text-right z-50 pointer-events-none select-none"
+              className="absolute left-0 w-[47px] sm:w-[55px] pr-1 text-right z-50 pointer-events-none select-none"
             >
               <span
                 className="inline-block px-1.5 py-0.5 rounded-md text-[10px] font-sans font-bold tabular-nums leading-none shadow-sm text-[#FFFDF9]"
@@ -860,11 +927,11 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
               </span>
             </div>
             <div
-              style={{ top: `${dragPreviewTopPx}px` }}
-              className="absolute left-[50px] sm:left-[58px] right-0 z-30 pointer-events-none flex items-center"
+              style={{ top: `${dragPreviewTopPx - 4}px` }}
+              className="absolute left-[45.5px] sm:left-[53.5px] right-0 z-30 pointer-events-none flex items-center"
             >
               <span
-                className="w-2 h-2 rounded-full flex-shrink-0"
+                className="w-2 h-2 rounded-full ring-2 ring-[#FFFDF9] flex-shrink-0"
                 style={{ backgroundColor: draggedTaskObj?.softPalette.accent || '#181715' }}
               />
               <span
@@ -876,7 +943,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         )}
 
         {/* Single-Column Full-Width Timeline Cards */}
-        <div className="absolute inset-y-0 left-[52px] sm:left-[62px] right-0 z-10">
+        <div className="absolute inset-y-0 left-[57px] sm:left-[66px] right-0 z-10">
           {layout.placed.map((item) => {
             const isDragging = dragState?.taskId === item.task.id;
             const isSwapTarget = dragState?.swapTaskId === item.task.id;
