@@ -97,7 +97,30 @@ export function formatBarStudyTime(minutes: number): string {
   if (remainingMins === 0) {
     return `${hours}h`;
   }
-  return `${hours}h ${remainingMins}m`;
+  return `${hours}h${remainingMins}m`;
+}
+
+/**
+ * Resolves the canonical completion state of a scheduled DailySubjectLog,
+ * preferring Curriculum part.watched whenever a matching part exists.
+ */
+export function isDailySubjectLogWatched(
+  log: { lessonId?: string; partId?: string; studied?: boolean; pastPaper?: boolean },
+  lessons: Lesson[] = []
+): boolean {
+  if (lessons.length > 0 && log.lessonId) {
+    const lesson = lessons.find((l) => l.id === log.lessonId);
+    if (!lesson) {
+      return false;
+    }
+    if (log.partId) {
+      const part = lesson.parts?.find((p) => p.id === log.partId);
+      if (part) {
+        return !!part.watched;
+      }
+    }
+  }
+  return !!log.studied;
 }
 
 /**
@@ -128,12 +151,9 @@ export function calculateWeeklyStudiedMinutes(
     // 2. Subject study logs from dailyEntries
     if (dayEntry && Array.isArray(dayEntry.subjects)) {
       for (const s of dayEntry.subjects) {
-        const lesson = lessons.find((l) => l.id === s.lessonId);
-        const part = lesson?.parts?.find((p) => p.id === s.partId);
-
-        // Two-way sync: part in Curriculum is the source of truth for watched and pastPaper
-        const isWatched = part ? !!part.watched : !!s.studied;
-        if (isWatched) {
+        if (isDailySubjectLogWatched(s, lessons)) {
+          const lesson = lessons.find((l) => l.id === s.lessonId);
+          const part = lesson?.parts?.find((p) => p.id === s.partId);
           const isPastPaper = part ? !!part.pastPaper : !!s.pastPaper;
           const durationStr = (s as any).duration || (isPastPaper ? '60 min' : '45 min');
           totalMinutes += parseDurationToMinutes(durationStr);
@@ -186,7 +206,8 @@ function stepDateStr(dateStr: string, deltaDays: number): string {
 export function hasQualifyingStudyActivityOnDate(
   dateStr: string,
   dailyEntries: Record<string, DailyEntry>,
-  revisits: Revisit[] = []
+  revisits: Revisit[] = [],
+  lessons: Lesson[] = []
 ): boolean {
   const entry = dailyEntries[dateStr];
   if (entry) {
@@ -198,7 +219,16 @@ export function hasQualifyingStudyActivityOnDate(
     }
     if (
       Array.isArray(entry.subjects) &&
-      entry.subjects.some((s) => s.studied || s.pastPaper)
+      entry.subjects.some((s) => {
+        if (isDailySubjectLogWatched(s, lessons)) return true;
+        if (lessons.length > 0 && s.lessonId) {
+          const lesson = lessons.find((l) => l.id === s.lessonId);
+          if (!lesson) return false;
+          const part = lesson.parts?.find((p) => p.id === s.partId);
+          return part ? !!part.pastPaper : !!s.pastPaper;
+        }
+        return !!s.pastPaper;
+      })
     ) {
       return true;
     }
@@ -217,15 +247,16 @@ export function hasQualifyingStudyActivityOnDate(
 export function calculateStudyStreak(
   dailyEntries: Record<string, DailyEntry>,
   revisits: Revisit[] = [],
-  today: string
+  today: string,
+  lessons: Lesson[] = []
 ): number {
   let count = 0;
-  let cursor = hasQualifyingStudyActivityOnDate(today, dailyEntries, revisits)
+  let cursor = hasQualifyingStudyActivityOnDate(today, dailyEntries, revisits, lessons)
     ? today
     : stepDateStr(today, -1);
 
   for (let i = 0; i < 365; i++) {
-    if (hasQualifyingStudyActivityOnDate(cursor, dailyEntries, revisits)) {
+    if (hasQualifyingStudyActivityOnDate(cursor, dailyEntries, revisits, lessons)) {
       count++;
       cursor = stepDateStr(cursor, -1);
     } else {

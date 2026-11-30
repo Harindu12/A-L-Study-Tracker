@@ -1,5 +1,5 @@
 import React from 'react';
-import { Subject, Lesson, Revisit } from '../../types';
+import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
 import { StatTile } from '../ui/StatTile';
 import { ExamDateModal } from './ExamDateModal';
@@ -30,7 +30,6 @@ import {
 interface SubjectCardProps {
   subj: Subject;
   lessons: Lesson[];
-  revisits: Revisit[];
   onSelectSubject: (subjectId: string) => void;
   onLongPressSubject: (subject: Subject) => void;
 }
@@ -38,18 +37,12 @@ interface SubjectCardProps {
 const SubjectCard: React.FC<SubjectCardProps> = ({
   subj,
   lessons,
-  revisits,
   onSelectSubject,
   onLongPressSubject,
 }) => {
-  const subjLessons = lessons.filter((l) => l.subjectId === subj.id);
   const metrics = calculateSubjectMetrics(subj, lessons);
-
-  const subjLessonIds = new Set(subjLessons.map((l) => l.id));
-  const pendingRevisitsCount = revisits.filter(
-    (r) => subjLessonIds.has(r.lessonId) && !r.done
-  ).length;
-  const isClean = subjLessons.length > 0 && pendingRevisitsCount === 0;
+  const isClean =
+    metrics.totalPartsAdded > 0 && metrics.watchedPartsCount === metrics.totalPartsAdded;
 
   const accentColor = getSubjectColorById(subj.id, [subj]);
 
@@ -244,7 +237,6 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
   const {
     subjects,
     lessons,
-    revisits,
     examDate,
     setExamDate,
     addSubject,
@@ -353,7 +345,6 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
                 key={subj.id}
                 subj={subj}
                 lessons={lessons}
-                revisits={revisits}
                 onSelectSubject={onSelectSubject}
                 onLongPressSubject={(s) => openOverlay('curriculum-subject-menu', s)}
               />

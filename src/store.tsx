@@ -234,12 +234,27 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const deleteSubject = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      subjects: prev.subjects.filter((s) => s.id !== id),
-      lessons: prev.lessons.filter((l) => l.subjectId !== id),
-      revisits: prev.revisits.filter((r) => r.subjectId !== id),
-    }));
+    setState((prev) => {
+      const cleanedEntries: Record<string, DailyEntry> = {};
+      for (const [dateStr, entry] of Object.entries<DailyEntry>(prev.dailyEntries)) {
+        cleanedEntries[dateStr] = {
+          ...entry,
+          subjects: Array.isArray(entry.subjects)
+            ? entry.subjects.filter((s) => s.subjectId !== id)
+            : [],
+          hours: Array.isArray(entry.hours)
+            ? entry.hours.map((h) => (h.subjectId === id ? { ...h, subjectId: undefined } : h))
+            : [],
+        };
+      }
+      return {
+        ...prev,
+        subjects: prev.subjects.filter((s) => s.id !== id),
+        lessons: prev.lessons.filter((l) => l.subjectId !== id),
+        revisits: prev.revisits.filter((r) => r.subjectId !== id),
+        dailyEntries: cleanedEntries,
+      };
+    });
   };
 
   const addLesson = (lesson: Omit<Lesson, 'id' | 'done' | 'confidence' | 'completedDate'>) => {
@@ -269,11 +284,23 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const deleteLesson = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      lessons: prev.lessons.filter((l) => l.id !== id),
-      revisits: prev.revisits.filter((r) => r.lessonId !== id),
-    }));
+    setState((prev) => {
+      const cleanedEntries: Record<string, DailyEntry> = {};
+      for (const [dateStr, entry] of Object.entries<DailyEntry>(prev.dailyEntries)) {
+        cleanedEntries[dateStr] = {
+          ...entry,
+          subjects: Array.isArray(entry.subjects)
+            ? entry.subjects.filter((s) => s.lessonId !== id)
+            : [],
+        };
+      }
+      return {
+        ...prev,
+        lessons: prev.lessons.filter((l) => l.id !== id),
+        revisits: prev.revisits.filter((r) => r.lessonId !== id),
+        dailyEntries: cleanedEntries,
+      };
+    });
   };
 
   const setExamDate = (date: string) => {
@@ -302,12 +329,49 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     });
   };
 
+  const syncDailyEntriesForLessonParts = (
+    entries: Record<string, DailyEntry>,
+    lessonId: string,
+    parts: LessonPart[]
+  ): Record<string, DailyEntry> => {
+    const partWatchedMap = new Map(parts.map((p) => [p.id, !!p.watched]));
+    let changed = false;
+    const nextEntries: Record<string, DailyEntry> = {};
+
+    for (const [dateStr, entry] of Object.entries(entries)) {
+      if (!Array.isArray(entry.subjects) || entry.subjects.length === 0) {
+        nextEntries[dateStr] = entry;
+        continue;
+      }
+      let entryChanged = false;
+      const updatedSubjects = entry.subjects.map((s) => {
+        if (s.lessonId === lessonId && s.partId && partWatchedMap.has(s.partId)) {
+          const targetWatched = partWatchedMap.get(s.partId)!;
+          if (s.studied !== targetWatched) {
+            entryChanged = true;
+            return { ...s, studied: targetWatched };
+          }
+        }
+        return s;
+      });
+      if (entryChanged) {
+        changed = true;
+        nextEntries[dateStr] = { ...entry, subjects: updatedSubjects };
+      } else {
+        nextEntries[dateStr] = entry;
+      }
+    }
+
+    return changed ? nextEntries : entries;
+  };
+
   const updateLessonParts = (id: string, parts: LessonPart[]) => {
     setState((prev) => {
       const lesson = prev.lessons.find((l) => l.id === id);
       if (!lesson) return prev;
 
       const allPartsComplete = parts.length > 0 && parts.every((p) => p.watched);
+      const syncedEntries = syncDailyEntriesForLessonParts(prev.dailyEntries, id, parts);
 
       // Auto-mark done if all parts complete and not already done
       if (allPartsComplete && !lesson.done) {
@@ -353,6 +417,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
               : l
           ),
           revisits: [...cleanRevisits, ...newRevisits],
+          dailyEntries: syncedEntries,
         };
       }
 
@@ -371,12 +436,14 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
               : l
           ),
           revisits: prev.revisits.filter((r) => r.lessonId !== id),
+          dailyEntries: syncedEntries,
         };
       }
 
       return {
         ...prev,
         lessons: prev.lessons.map((l) => (l.id === id ? { ...l, parts } : l)),
+        dailyEntries: syncedEntries,
       };
     });
   };
@@ -398,6 +465,8 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
                 pastPaper: false,
               },
             ];
+
+      const syncedEntries = syncDailyEntriesForLessonParts(prev.dailyEntries, id, updatedParts);
 
       // Remove any existing revisits for this lesson to ensure strictly one set
       const cleanRevisits = prev.revisits.filter((r) => r.lessonId !== id);
@@ -435,6 +504,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
           l.id === id ? { ...l, done: true, completedDate: date, parts: updatedParts } : l
         ),
         revisits: [...cleanRevisits, ...newRevisits],
+        dailyEntries: syncedEntries,
       };
     });
   };

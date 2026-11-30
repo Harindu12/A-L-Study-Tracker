@@ -1,5 +1,7 @@
 import React, { useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { useStore } from '../store';
+import { useNavigation } from '../navigation';
 import { todayStr, mondayOf, addDays } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
 import {
@@ -27,6 +29,7 @@ import {
   calculateWeeklyStudiedMinutes,
   calculateDailyStudiedMinutes,
   calculateStudyStreak,
+  isDailySubjectLogWatched,
 } from '../utils/duration';
 
 const CUSTOM_TARGETS_KEY = 'study_tracker_custom_weekly_targets';
@@ -47,6 +50,7 @@ interface SubjectPaceData {
 
 export const StatsTab: React.FC = () => {
   const { subjects, lessons, dailyEntries, revisits, examDate, updateSubject } = useStore();
+  const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
 
   const [customTargets, setCustomTargets] = useState<Record<string, number>>(() => {
     try {
@@ -56,7 +60,7 @@ export const StatsTab: React.FC = () => {
       if (parsed && typeof parsed === 'object') {
         const cleaned: Record<string, number> = {};
         for (const [key, val] of Object.entries(parsed)) {
-          if (typeof val === 'number' && val > 0 && val !== 1 && val !== 50) {
+          if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
             cleaned[key] = val;
           }
         }
@@ -68,12 +72,15 @@ export const StatsTab: React.FC = () => {
     }
   });
 
-  const [editingSubject, setEditingSubject] = useState<{
-    id: string;
-    name: string;
-    currentTarget: number;
-    autoTarget: number;
-  } | null>(null);
+  const editingSubject =
+    activeOverlay === 'stats-edit-target'
+      ? (overlayData as {
+          id: string;
+          name: string;
+          currentTarget: number;
+          autoTarget: number;
+        } | null)
+      : null;
   const [targetInputValue, setTargetInputValue] = useState<string>('');
 
   const saveCustomTargets = (newTargets: Record<string, number>) => {
@@ -129,7 +136,11 @@ export const StatsTab: React.FC = () => {
         const entry = dailyEntries[d];
         if (entry && Array.isArray(entry.subjects)) {
           entry.subjects.forEach((s) => {
-            if (s.subjectId === subj.id && s.studied) {
+            if (
+              s.subjectId === subj.id &&
+              (!s.lessonId || lessons.some((l) => l.id === s.lessonId)) &&
+              isDailySubjectLogWatched(s, lessons)
+            ) {
               watchedThisWeek.add(`${d}_${s.partId || s.id || s.lessonId}`);
             }
           });
@@ -191,8 +202,8 @@ export const StatsTab: React.FC = () => {
   }, [currentWeekDays, dailyEntries, lessons, revisits]);
 
   const currentStreak = useMemo(
-    () => calculateStudyStreak(dailyEntries, revisits || [], today),
-    [dailyEntries, revisits, today]
+    () => calculateStudyStreak(dailyEntries, revisits || [], today, lessons),
+    [dailyEntries, revisits, today, lessons]
   );
 
   const weekRingsData = useMemo(() => {
@@ -211,7 +222,11 @@ export const StatsTab: React.FC = () => {
       const entry = dailyEntries[dateStr];
       let watchedCount = 0;
       if (entry && Array.isArray(entry.subjects)) {
-        watchedCount = entry.subjects.filter((s) => s.studied).length;
+        watchedCount = entry.subjects.filter(
+          (s) =>
+            (!s.lessonId || lessons.some((l) => l.id === s.lessonId)) &&
+            isDailySubjectLogWatched(s, lessons)
+        ).length;
       }
 
       const ratio = dailyTargetShare > 0 ? watchedCount / dailyTargetShare : 0;
@@ -228,7 +243,7 @@ export const StatsTab: React.FC = () => {
         isToday: dateStr === today,
       };
     });
-  }, [currentWeekDays, dailyEntries, today, dailyTargetShare]);
+  }, [currentWeekDays, dailyEntries, today, dailyTargetShare, lessons]);
 
   const daysOnTarget = useMemo(
     () => weekRingsData.filter((d) => d.isTargetMet).length,
@@ -281,13 +296,13 @@ export const StatsTab: React.FC = () => {
   };
 
   const handleOpenEditTarget = (sp: SubjectPaceData) => {
-    setEditingSubject({
+    setTargetInputValue(String(sp.weeklyTarget));
+    openOverlay('stats-edit-target', {
       id: sp.id,
       name: sp.name,
       currentTarget: sp.weeklyTarget,
       autoTarget: sp.autoTarget,
     });
-    setTargetInputValue(String(sp.weeklyTarget));
   };
 
   const handleSaveTarget = () => {
@@ -300,7 +315,7 @@ export const StatsTab: React.FC = () => {
         updateSubject(editingSubject.id, { targetCount: parsed });
       }
     }
-    setEditingSubject(null);
+    closeOverlay();
   };
 
   const handleResetTarget = (subjId: string) => {
@@ -311,7 +326,7 @@ export const StatsTab: React.FC = () => {
       updateSubject(subjId, { targetCount: undefined });
     }
     if (editingSubject && editingSubject.id === subjId) {
-      setEditingSubject(null);
+      closeOverlay();
     }
   };
 
@@ -529,7 +544,7 @@ export const StatsTab: React.FC = () => {
                     )}
                   </button>
 
-                  {sp.isOverridden && (
+                  {sp.isOverridden ? (
                     <button
                       type="button"
                       onClick={() => handleResetTarget(sp.id)}
@@ -538,6 +553,10 @@ export const StatsTab: React.FC = () => {
                     >
                       Reset
                     </button>
+                  ) : (
+                    <span className="text-[11px] text-[#78716C] tabular-nums">
+                      {sp.totalRemainingParts} left
+                    </span>
                   )}
                 </div>
               </div>
@@ -688,7 +707,7 @@ export const StatsTab: React.FC = () => {
               <span className="text-[11px] font-sans text-[#78716C]">Mon – Sun</span>
             </div>
 
-            <div className="flex items-end justify-between gap-3 sm:gap-4 pt-3.5">
+            <div className="flex items-end justify-between gap-3 sm:gap-4 pt-5">
               <div className="flex-shrink-0 min-w-[74px] pb-1">
                 <div className="flex items-baseline gap-1 tabular-nums">
                   <span className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none">
@@ -706,7 +725,7 @@ export const StatsTab: React.FC = () => {
               <div className="flex-1 max-w-[250px] grid grid-cols-7 gap-1 sm:gap-1.5 text-center items-end">
                 {weekBarData.map((day) => (
                   <div key={day.date} className="flex flex-col items-center select-none">
-                    <div className="h-11 w-full flex items-end justify-center pb-1">
+                    <div className="h-12 w-full flex items-end justify-center pb-1">
                       {day.minutes > 0 ? (
                         <div
                           style={{ height: `${day.heightPercent}%` }}
@@ -715,7 +734,7 @@ export const StatsTab: React.FC = () => {
                           }`}
                           title={`${day.fullName}: ${day.minutes} min studied${day.isToday ? ' · Today' : ''}`}
                         >
-                          <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-[9px] font-sans font-medium text-[#78716C] leading-none whitespace-nowrap pointer-events-none tabular-nums">
+                          <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8.5px] sm:text-[9px] font-sans font-medium text-[#78716C] leading-none whitespace-nowrap pointer-events-none tabular-nums">
                             {day.label}
                           </span>
                         </div>
@@ -724,7 +743,7 @@ export const StatsTab: React.FC = () => {
                           className="relative w-2.5 sm:w-3 h-[3px] rounded-full bg-[#D6D1C7]"
                           title={`${day.fullName}: 0 min studied${day.isToday ? ' · Today' : ''}`}
                         >
-                          <span className="absolute -top-3.5 left-1/2 -translate-x-1/2 text-[9px] font-sans font-medium text-[#78716C] leading-none whitespace-nowrap pointer-events-none tabular-nums">
+                          <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8.5px] sm:text-[9px] font-sans font-medium text-[#78716C] leading-none whitespace-nowrap pointer-events-none tabular-nums">
                             {day.label}
                           </span>
                         </div>
@@ -747,76 +766,79 @@ export const StatsTab: React.FC = () => {
       </section>
 
       {/* Target Override Modal */}
-      {editingSubject && (
-        <div
-          className="fixed inset-0 z-50 bg-[#181715]/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
-          onClick={() => setEditingSubject(null)}
-        >
+      {editingSubject &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xs p-5 sm:p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[999] bg-[#181715]/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+            onClick={closeOverlay}
           >
-            <div className="flex items-center justify-between">
-              <h3 className="font-sans font-extrabold text-base text-[#181715] m-0">
-                Override Weekly Target
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditingSubject(null)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                aria-label="Close"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-xs font-sans text-[#57534E]">
-                Subject: <strong className="text-[#181715]">{editingSubject.name}</strong>
-              </div>
-              <div className="text-xs font-sans text-[#78716C] leading-relaxed tabular-nums">
-                Auto-calculated suggestion: <strong>{editingSubject.autoTarget} parts/week</strong>{' '}
-                based on remaining parts ({weeksRemaining}w to exam).
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
-                Target parts per week
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={targetInputValue}
-                onChange={(e) => setTargetInputValue(e.target.value)}
-                autoFocus
-                className="w-full font-sans text-base font-bold px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] tabular-nums"
-              />
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              {customTargets[editingSubject.id] !== undefined && (
+            <div
+              className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xs p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl space-y-4 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-sans font-extrabold text-base text-[#181715] m-0">
+                  Override Weekly Target
+                </h3>
                 <button
                   type="button"
-                  onClick={() => handleResetTarget(editingSubject.id)}
-                  className="flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-[#E4E0D8] text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF] font-sans font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  onClick={closeOverlay}
+                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+                  aria-label="Close"
                 >
-                  <RotateCcw size={13} />
-                  <span>Reset Auto</span>
+                  <X size={18} />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handleSaveTarget}
-                className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] transition-colors cursor-pointer"
-              >
-                Save Target
-              </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-sans text-[#57534E]">
+                  Subject: <strong className="text-[#181715]">{editingSubject.name}</strong>
+                </div>
+                <div className="text-xs font-sans text-[#78716C] leading-relaxed tabular-nums">
+                  Auto-calculated suggestion: <strong>{editingSubject.autoTarget} parts/week</strong>{' '}
+                  based on remaining parts ({weeksRemaining}w to exam).
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
+                  Target parts per week
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="100"
+                  value={targetInputValue}
+                  onChange={(e) => setTargetInputValue(e.target.value)}
+                  autoFocus
+                  className="w-full font-sans text-base font-bold px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] tabular-nums"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                {customTargets[editingSubject.id] !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => handleResetTarget(editingSubject.id)}
+                    className="flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-[#E4E0D8] text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF] font-sans font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <RotateCcw size={13} />
+                    <span>Reset Auto</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveTarget}
+                  className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                >
+                  Save Target
+                </button>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

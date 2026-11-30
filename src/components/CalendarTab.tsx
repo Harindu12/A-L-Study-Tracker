@@ -23,7 +23,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronDown,
-  Sparkles,
   Search,
   PenTool,
   AlertCircle,
@@ -380,6 +379,12 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
             </button>
           </div>
         </div>
+
+        {task.detail && (
+          <p className="text-xs font-sans text-[#57534E] leading-snug line-clamp-2 mt-0.5 mb-0 break-words">
+            {task.detail}
+          </p>
+        )}
 
         {/* Unboxed Metadata: Subject · Time · Duration */}
         <div className="flex items-center gap-1.5 flex-wrap text-xs font-sans text-[#78716C] tabular-nums mt-1">
@@ -1234,7 +1239,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     return !isNaN(d.getMonth()) ? d.getMonth() : new Date().getMonth();
   });
 
-  const { activeOverlay, openOverlay, closeOverlay, setTab, openSubject } = useNavigation();
+  const { activeOverlay, overlayData, openOverlay, closeOverlay, openSubject } = useNavigation();
 
   const isSearchOpen = activeOverlay === 'calendar-search';
   const [searchQuery, setSearchQuery] = useState('');
@@ -1461,11 +1466,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   );
   const [newSubjStudied, setNewSubjStudied] = useState(true);
 
-  // Action Sheet & Edit/Delete Modals
-  const [actionTask, setActionTask] = useState<AgendaTask | null>(null);
-  const [isActionMenuOpen, setIsActionMenuOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  // Action Sheet & Edit/Delete Modals (driven by NavigationContext for back button & BottomNav hiding)
+  const isActionMenuOpen = activeOverlay === 'calendar-task-menu';
+  const isEditModalOpen = activeOverlay === 'calendar-task-edit';
+  const isDeleteConfirmOpen = activeOverlay === 'calendar-task-delete';
+  const actionTask =
+    isActionMenuOpen || isEditModalOpen || isDeleteConfirmOpen
+      ? (overlayData as AgendaTask | null)
+      : null;
 
   const [editTaskTitle, setEditTaskTitle] = useState('');
   const [editTaskDetail, setEditTaskDetail] = useState('');
@@ -1681,13 +1689,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   };
 
   const handleTaskLongPress = (task: AgendaTask) => {
-    setActionTask(task);
-    setIsActionMenuOpen(true);
+    openOverlay('calendar-task-menu', task);
   };
 
   const handleOpenEditModal = () => {
     if (!actionTask) return;
-    setIsActionMenuOpen(false);
     cancelPendingVideoLookup();
     manualEndOverrideRef.current = false;
 
@@ -1715,7 +1721,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       setEditEndTime(shiftHHMM(startVal, durMins));
     }
 
-    setIsEditModalOpen(true);
+    openOverlay('calendar-task-edit', actionTask);
   };
 
   const handleSaveEditTask = (e: React.FormEvent) => {
@@ -1782,8 +1788,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       updateEntryForDate(targetDate, { hours: updatedHours });
     }
 
-    setIsEditModalOpen(false);
-    setActionTask(null);
+    closeOverlay();
   };
 
   const handleConfirmDelete = () => {
@@ -1791,8 +1796,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     const targetDate = actionTask.date;
     const baseEntry = dailyEntries[targetDate];
     if (!baseEntry) {
-      setIsDeleteConfirmOpen(false);
-      setActionTask(null);
+      closeOverlay();
       return;
     }
 
@@ -1802,14 +1806,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     } else if (actionTask.source === 'hour') {
       const updatedHours = (baseEntry.hours || []).filter((h) => h.id !== actionTask.originalId);
       updateEntryForDate(targetDate, { hours: updatedHours });
-    } else if (actionTask.source === 'revisit') {
-      if (typeof updateRevisit === 'function') {
-        updateRevisit(actionTask.originalId, { done: false });
-      }
     }
 
-    setIsDeleteConfirmOpen(false);
-    setActionTask(null);
+    closeOverlay();
   };
 
   const getTasksForDate = (dateStr: string): AgendaTask[] => {
@@ -2079,8 +2078,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     dueRevisits.length > 0;
 
   const streak = useMemo(
-    () => calculateStudyStreak(dailyEntries, revisits || [], today),
-    [dailyEntries, revisits, today]
+    () => calculateStudyStreak(dailyEntries, revisits || [], today, lessons),
+    [dailyEntries, revisits, today, lessons]
   );
 
   const handleDownloadBackup = () => {
@@ -2441,7 +2440,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 type="button"
                 onClick={() => updateRevisit(r.id, { done: true })}
                 aria-label={`Complete review for ${lesson?.name || 'lesson'}`}
-                className="w-10 h-10 -ml-2 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
+                className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
               >
                 <span
                   className="w-5 h-5 rounded-full border-[1.75px] bg-[#FFFDF9] block transition-colors group-hover:border-[#3D7F63]"
@@ -2469,7 +2468,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   <span>{r.type}</span>
                   <span aria-hidden="true">·</span>
                   {isOverdue ? (
-                    <span className="inline-flex items-center gap-1 text-[#B45A55] font-semibold">
+                    <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
                       <AlertCircle size={12} />
                       <span>Overdue</span>
                     </span>
@@ -2625,7 +2624,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 type="button"
                 onClick={handleToggleMonthGrid}
                 aria-expanded={isMonthGridExpanded}
-                className="lg:pointer-events-none inline-flex items-center gap-1 text-xs font-sans font-bold text-[#181715] hover:text-[#57534E] transition-colors cursor-pointer"
+                className="lg:pointer-events-none lg:cursor-default inline-flex items-center gap-1 text-xs font-sans font-bold text-[#181715] hover:text-[#57534E] transition-colors cursor-pointer"
               >
                 <span>
                   {viewingMonthName} <span className="text-[#78716C] font-semibold tabular-nums">{viewingYear}</span>
@@ -2881,7 +2880,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             onClick={closeOverlay}
           >
             <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-sm p-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-sm p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#EFECE6]">
@@ -2996,7 +2995,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             onClick={closeOverlay}
           >
             <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
+              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
@@ -3095,12 +3094,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             onClick={closeOverlay}
           >
             <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
+              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center mb-4">
                 <div className="flex items-center gap-2">
-                  <Sparkles size={18} className="text-[#181715]" />
+                  <PenTool size={17} className="text-[#181715]" />
                   <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
                     Daily Reflections
                   </h3>
@@ -3164,7 +3163,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             onClick={closeOverlay}
           >
             <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center mb-4">
@@ -3391,11 +3390,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                               </p>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  closeOverlay();
-                                  openSubject(newSubjId);
-                                  setTab('lessons');
-                                }}
+                                onClick={() => openSubject(newSubjId)}
                                 className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] underline hover:text-[#78350F] cursor-pointer pt-0.5"
                               >
                                 <span>Open Curriculum tab to add lessons →</span>
@@ -3455,11 +3450,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                       </p>
                                       <button
                                         type="button"
-                                        onClick={() => {
-                                          closeOverlay();
-                                          openSubject(newSubjId);
-                                          setTab('lessons');
-                                        }}
+                                        onClick={() => openSubject(newSubjId)}
                                         className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] underline hover:text-[#78350F] cursor-pointer pt-0.5"
                                       >
                                         <span>Open Curriculum tab to add parts →</span>
@@ -3660,13 +3651,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           return createPortal(
             <div
               className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-              onClick={() => {
-                setIsActionMenuOpen(false);
-                setActionTask(null);
-              }}
+              onClick={closeOverlay}
             >
               <div
-                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
@@ -3694,10 +3682,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsActionMenuOpen(false);
-                      setActionTask(null);
-                    }}
+                    onClick={closeOverlay}
                     className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                     aria-label="Close"
                   >
@@ -3756,33 +3741,29 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsActionMenuOpen(false);
-                      setIsDeleteConfirmOpen(true);
-                    }}
-                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
-                  >
-                    <div className="w-9 h-9 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-[#FFFDF9] transition-colors">
-                      <Trash2 size={16} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-sans font-bold text-sm text-[#DC2626]">Delete</div>
-                      <div className="text-xs font-sans text-[#DC2626]/80">
-                        Remove from agenda
+                  {liveActionTask.source !== 'revisit' && (
+                    <button
+                      type="button"
+                      onClick={() => openOverlay('calendar-task-delete', liveActionTask)}
+                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-[#FFFDF9] transition-colors">
+                        <Trash2 size={16} />
                       </div>
-                    </div>
-                  </button>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-sans font-bold text-sm text-[#DC2626]">Delete</div>
+                        <div className="text-xs font-sans text-[#DC2626]/80">
+                          Remove from agenda
+                        </div>
+                      </div>
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-4 pt-2 border-t border-[#EFECE6]">
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsActionMenuOpen(false);
-                      setActionTask(null);
-                    }}
+                    onClick={closeOverlay}
                     className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
                   >
                     Cancel
@@ -3801,13 +3782,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         createPortal(
           <div
             className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-            onClick={() => {
-              setIsEditModalOpen(false);
-              setActionTask(null);
-            }}
+            onClick={closeOverlay}
           >
             <div
-              className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center mb-4">
@@ -3817,10 +3795,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsEditModalOpen(false);
-                    setActionTask(null);
-                  }}
+                  onClick={closeOverlay}
                   className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                   aria-label="Close"
                 >
@@ -4188,10 +4163,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <div className="flex gap-2 justify-end pt-3 border-t border-[#EFECE6]">
                   <button
                     type="button"
-                    onClick={() => {
-                      setIsEditModalOpen(false);
-                      setActionTask(null);
-                    }}
+                    onClick={closeOverlay}
                     className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
                   >
                     Cancel
@@ -4217,13 +4189,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         createPortal(
           <div
             className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-            onClick={() => {
-              setIsDeleteConfirmOpen(false);
-              setActionTask(null);
-            }}
+            onClick={closeOverlay}
           >
             <div
-              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-start gap-3 mb-3">
@@ -4246,10 +4215,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <div className="flex gap-2 justify-end mt-5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsDeleteConfirmOpen(false);
-                    setActionTask(null);
-                  }}
+                  onClick={closeOverlay}
                   className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
                 >
                   Cancel

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Lesson, LessonPart } from '../../types';
 import { useStore } from '../../store';
 import { useNavigation } from '../../navigation';
@@ -48,16 +49,22 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 
   const [newPartName, setNewPartName] = useState('');
   const [editingPartNames, setEditingPartNames] = useState<Record<string, string>>({});
-  const [activePartId, setActivePartId] = useState<string | null>(null);
   const [partFormName, setPartFormName] = useState('');
   const [partFormTitle, setPartFormTitle] = useState('');
   const [partFormLink, setPartFormLink] = useState('');
-  
-  // Modals & Action Sheet state
-  const [showActionMenu, setShowActionMenu] = useState(false);
-  const [showEditTitleModal, setShowEditTitleModal] = useState(false);
+
+  // Modals & Action Sheet state (driven by NavigationContext for back button & BottomNav hiding)
+  const showActionMenu =
+    activeOverlay === 'curriculum-lesson-menu' && overlayData?.lessonId === lesson.id;
+  const showEditTitleModal =
+    activeOverlay === 'curriculum-lesson-edit' && overlayData?.lessonId === lesson.id;
   const [editTitleValue, setEditTitleValue] = useState(lesson.name);
-  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
+  const showDeleteConfirmModal =
+    activeOverlay === 'curriculum-lesson-delete' && overlayData?.lessonId === lesson.id;
+  const activePartId =
+    activeOverlay === 'curriculum-part-edit' && overlayData?.lessonId === lesson.id
+      ? (overlayData?.partId as string | null)
+      : null;
 
   // Telegram Import modal state (driven by NavigationContext overlay for Android back button support)
   const isTelegramModalOpen =
@@ -116,10 +123,10 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     return () => window.clearTimeout(timer);
   }, [importFeedback]);
 
-  // Sync edit title value if lesson name changes
+  // Sync edit title value if lesson name changes or modal opens
   useEffect(() => {
     setEditTitleValue(lesson.name);
-  }, [lesson.name]);
+  }, [lesson.name, showEditTitleModal]);
 
   // Long-press handling (500ms threshold)
   const timerRef = useRef<number | null>(null);
@@ -146,7 +153,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
           navigator.vibrate(40);
         } catch (_) {}
       }
-      setShowActionMenu(true);
+      openOverlay('curriculum-lesson-menu', { lessonId: lesson.id });
     }, 500);
   };
 
@@ -173,7 +180,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     clearTimer();
     timerRef.current = window.setTimeout(() => {
       isLongPressTriggered.current = true;
-      setShowActionMenu(true);
+      openOverlay('curriculum-lesson-menu', { lessonId: lesson.id });
     }, 500);
   };
 
@@ -201,10 +208,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   // Toggle done state directly
   const handleToggleDone = (e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!lesson.done) {
+    if (!isFullyComplete) {
       markLessonDone(lesson.id, todayStr());
     } else {
-      updateLesson(lesson.id, { done: false, completedDate: null });
+      updateLessonParts(
+        lesson.id,
+        parts.map((p) => ({ ...p, watched: false }))
+      );
     }
   };
 
@@ -214,14 +224,14 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     const trimmed = editTitleValue.trim();
     if (trimmed) {
       updateLesson(lesson.id, { name: trimmed });
-      setShowEditTitleModal(false);
+      closeOverlay();
     }
   };
 
   // Delete Lesson Confirmation
   const handleConfirmDelete = () => {
     deleteLesson(lesson.id);
-    setShowDeleteConfirmModal(false);
+    closeOverlay();
   };
 
   const handleAddPart = (e: React.FormEvent) => {
@@ -444,10 +454,10 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   );
 
   const openPartOptions = (part: LessonPart) => {
-    setActivePartId(part.id);
     setPartFormName(part.name);
     setPartFormTitle(part.title || '');
     setPartFormLink(part.videoLink || '');
+    openOverlay('curriculum-part-edit', { lessonId: lesson.id, partId: part.id });
   };
 
   const handleSavePartDetails = (e: React.FormEvent) => {
@@ -469,7 +479,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       };
     });
     updateLessonParts(lesson.id, updated);
-    setActivePartId(null);
+    closeOverlay();
   };
 
   const handleBlurPartName = (partId: string, fallbackName: string) => {
@@ -545,7 +555,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                setShowActionMenu(true);
+                openOverlay('curriculum-lesson-menu', { lessonId: lesson.id });
               }}
               aria-label={`Lesson options for ${lesson.name}`}
               title="Lesson options"
@@ -846,295 +856,304 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       </div>
 
       {/* Action Sheet Modal */}
-      {showActionMenu && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowActionMenu(false);
-          }}
-        >
+      {showActionMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeOverlay();
+            }}
           >
-            {/* Header */}
-            <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
-              <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                <div
-                  className="w-9 h-9 rounded-xl border flex items-center justify-center font-bold text-xs flex-shrink-0"
-                  style={{
-                    backgroundColor: `${accentColor}12`,
-                    borderColor: `${accentColor}35`,
-                    color: accentColor,
-                  }}
-                >
-                  <BookOpen size={16} />
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+                <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                  <div
+                    className="w-9 h-9 rounded-xl border flex items-center justify-center font-bold text-xs flex-shrink-0"
+                    style={{
+                      backgroundColor: `${accentColor}12`,
+                      borderColor: `${accentColor}35`,
+                      color: accentColor,
+                    }}
+                  >
+                    <BookOpen size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-sans text-base font-bold text-[#181715] truncate m-0">
+                      {lesson.name}
+                    </h3>
+                    <p className="text-xs font-sans text-[#78716C] m-0">
+                      Lesson options
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <h3 className="font-sans text-base font-bold text-[#181715] truncate m-0">
-                    {lesson.name}
+                <button
+                  type="button"
+                  onClick={closeOverlay}
+                  className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Options */}
+              <div className="flex flex-col gap-2 my-2">
+                {/* Option 1: Edit Title */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditTitleValue(lesson.name);
+                    openOverlay('curriculum-lesson-edit', { lessonId: lesson.id });
+                  }}
+                  className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
+                    <Pencil size={18} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715] transition-colors">
+                      Edit Title
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      Rename this lesson
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 2: Mark Done / Mark Incomplete */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOverlay();
+                    handleToggleDone();
+                  }}
+                  className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                >
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
+                      isFullyComplete
+                        ? 'bg-[#F6F4EF] border border-[#E4E0D8] text-[#78716C]'
+                        : 'bg-[#181715] text-[#FFFDF9]'
+                    }`}
+                  >
+                    {isFullyComplete ? <Circle size={18} /> : <Check size={18} strokeWidth={2.8} />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715] transition-colors">
+                      {isFullyComplete ? 'Mark Incomplete' : 'Mark Done'}
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      {isFullyComplete
+                        ? 'Uncheck all parts and reset completion'
+                        : 'Complete lesson & schedule review reminders'}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 3: Toggle Lesson Past Paper Done */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeOverlay();
+                    handleToggleLessonPastPaper();
+                  }}
+                  className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
+                    lesson.pastPaperDone
+                      ? 'border-[#CFE3D8] bg-[#EEF6F2]/70 hover:bg-[#EEF6F2]'
+                      : 'border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715]'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
+                      lesson.pastPaperDone
+                        ? 'bg-[#3D7F63] text-[#FFFDF9]'
+                        : 'bg-[#F6F4EF] border border-[#E4E0D8] text-[#78716C]'
+                    }`}
+                  >
+                    {lesson.pastPaperDone ? <Check size={18} strokeWidth={2.8} /> : <Circle size={18} />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715]">
+                      {lesson.pastPaperDone ? 'Past Paper Done' : 'Mark Past Paper Done'}
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      {lesson.pastPaperDone ? 'Tap to unmark lesson past paper' : 'Track past paper practice for this lesson'}
+                    </div>
+                  </div>
+                </button>
+
+                {/* Option 4: Delete Lesson */}
+                <button
+                  type="button"
+                  onClick={() => openOverlay('curriculum-lesson-delete', { lessonId: lesson.id })}
+                  className="w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/50 hover:border-red-400 text-left transition-colors cursor-pointer group"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0 group-hover:bg-red-600 group-hover:text-white transition-colors">
+                    <Trash2 size={18} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-red-600 transition-colors">
+                      Delete Lesson
+                    </div>
+                    <div className="text-xs font-sans text-red-500">
+                      Remove lesson and all its parts
+                    </div>
+                  </div>
+                </button>
+              </div>
+
+              {/* Cancel Button */}
+              <div className="mt-4 pt-2 border-t border-[#EFECE6]">
+                <button
+                  type="button"
+                  onClick={closeOverlay}
+                  className="w-full py-2.5 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Edit Title Modal */}
+      {showEditTitleModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeOverlay();
+            }}
+          >
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-center mb-4">
+                <div className="flex items-center gap-2">
+                  <Pencil size={18} className="text-[#181715]" />
+                  <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Lesson Title</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeOverlay}
+                  className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveTitle} className="flex flex-col gap-4">
+                <div>
+                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
+                    Lesson Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editTitleValue}
+                    onChange={(e) => setEditTitleValue(e.target.value)}
+                    className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                    placeholder="e.g. Chemical Bonding"
+                    autoFocus
+                    required
+                  />
+                </div>
+
+                <div className="flex gap-2 justify-end mt-2">
+                  <button
+                    type="button"
+                    onClick={closeOverlay}
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!editTitleValue.trim()}
+                    className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Delete Lesson Confirmation Modal */}
+      {showDeleteConfirmModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeOverlay();
+            }}
+          >
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3 mb-3">
+                <div className="p-2.5 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex-shrink-0">
+                  <AlertTriangle size={20} />
+                </div>
+                <div>
+                  <h3 className="font-sans text-base font-bold text-[#181715] m-0">
+                    Delete Lesson?
                   </h3>
-                  <p className="text-xs font-sans text-[#78716C] m-0">
-                    Lesson options
+                  <p className="text-xs font-sans text-[#78716C] mt-1.5 leading-relaxed">
+                    Delete <strong className="text-[#181715] font-semibold">{lesson.name}</strong> and all its parts? This cannot be undone.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowActionMenu(false)}
-                className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
 
-            {/* Three Options */}
-            <div className="flex flex-col gap-2 my-2">
-              {/* Option 1: Edit Title */}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditTitleValue(lesson.name);
-                  setShowActionMenu(false);
-                  setShowEditTitleModal(true);
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
-              >
-                <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
-                  <Pencil size={18} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-sans font-bold text-sm text-[#181715] transition-colors">
-                    Edit Title
-                  </div>
-                  <div className="text-xs font-sans text-[#78716C]">
-                    Rename this lesson
-                  </div>
-                </div>
-              </button>
-
-              {/* Option 2: Mark Done / Mark Incomplete */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowActionMenu(false);
-                  handleToggleDone();
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
-                    lesson.done
-                      ? 'bg-[#F6F4EF] border border-[#E4E0D8] text-[#78716C]'
-                      : 'bg-[#181715] text-[#FFFDF9]'
-                  }`}
-                >
-                  {lesson.done ? <Circle size={18} /> : <Check size={18} strokeWidth={2.8} />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-sans font-bold text-sm text-[#181715] transition-colors">
-                    {lesson.done ? 'Mark Incomplete' : 'Mark Done'}
-                  </div>
-                  <div className="text-xs font-sans text-[#78716C]">
-                    {lesson.done ? 'Reset completion status' : 'Complete lesson & schedule review reminders'}
-                  </div>
-                </div>
-              </button>
-
-              {/* Option 3: Toggle Lesson Past Paper Done */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowActionMenu(false);
-                  handleToggleLessonPastPaper();
-                }}
-                className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
-                  lesson.pastPaperDone
-                    ? 'border-[#CFE3D8] bg-[#EEF6F2]/70 hover:bg-[#EEF6F2]'
-                    : 'border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715]'
-                }`}
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
-                    lesson.pastPaperDone
-                      ? 'bg-[#3D7F63] text-[#FFFDF9]'
-                      : 'bg-[#F6F4EF] border border-[#E4E0D8] text-[#78716C]'
-                  }`}
-                >
-                  {lesson.pastPaperDone ? <Check size={18} strokeWidth={2.8} /> : <Circle size={18} />}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-sans font-bold text-sm text-[#181715]">
-                    {lesson.pastPaperDone ? 'Past Paper Done' : 'Mark Past Paper Done'}
-                  </div>
-                  <div className="text-xs font-sans text-[#78716C]">
-                    {lesson.pastPaperDone ? 'Tap to unmark lesson past paper' : 'Track past paper practice for this lesson'}
-                  </div>
-                </div>
-              </button>
-
-              {/* Option 3: Delete Lesson */}
-              <button
-                type="button"
-                onClick={() => {
-                  setShowActionMenu(false);
-                  setShowDeleteConfirmModal(true);
-                }}
-                className="w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/50 hover:border-red-400 text-left transition-colors cursor-pointer group"
-              >
-                <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0 group-hover:bg-red-600 group-hover:text-white transition-colors">
-                  <Trash2 size={18} />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="font-sans font-bold text-sm text-red-600 transition-colors">
-                    Delete Lesson
-                  </div>
-                  <div className="text-xs font-sans text-red-500">
-                    Remove lesson and all its parts
-                  </div>
-                </div>
-              </button>
-            </div>
-
-            {/* Cancel Button */}
-            <div className="mt-4 pt-2 border-t border-[#EFECE6]">
-              <button
-                type="button"
-                onClick={() => setShowActionMenu(false)}
-                className="w-full py-2.5 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Edit Title Modal */}
-      {showEditTitleModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowEditTitleModal(false);
-          }}
-        >
-          <div
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex justify-between items-center mb-4">
-              <div className="flex items-center gap-2">
-                <Pencil size={18} className="text-[#181715]" />
-                <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Lesson Title</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowEditTitleModal(false)}
-                className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTitle} className="flex flex-col gap-4">
-              <div>
-                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
-                  Lesson Name
-                </label>
-                <input
-                  type="text"
-                  value={editTitleValue}
-                  onChange={(e) => setEditTitleValue(e.target.value)}
-                  className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
-                  placeholder="e.g. Chemical Bonding"
-                  autoFocus
-                  required
-                />
-              </div>
-
-              <div className="flex gap-2 justify-end mt-2">
+              <div className="flex gap-2 justify-end mt-5">
                 <button
                   type="button"
-                  onClick={() => setShowEditTitleModal(false)}
+                  onClick={closeOverlay}
                   className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
-                  disabled={!editTitleValue.trim()}
-                  className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  className="min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
                 >
-                  Save Changes
+                  Delete Lesson
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Lesson Confirmation Modal */}
-      {showDeleteConfirmModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            e.stopPropagation();
-            setShowDeleteConfirmModal(false);
-          }}
-        >
-          <div
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3 mb-3">
-              <div className="p-2.5 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex-shrink-0">
-                <AlertTriangle size={20} />
-              </div>
-              <div>
-                <h3 className="font-sans text-base font-bold text-[#181715] m-0">
-                  Delete Lesson?
-                </h3>
-                <p className="text-xs font-sans text-[#78716C] mt-1.5 leading-relaxed">
-                  Delete <strong className="text-[#181715] font-semibold">{lesson.name}</strong> and all its parts? This cannot be undone.
-                </p>
-              </div>
             </div>
-
-            <div className="flex gap-2 justify-end mt-5">
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirmModal(false)}
-                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDelete}
-                className="min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
-              >
-                Delete Lesson
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* Two-Step Import from Telegram Modal (back-button aware via NavigationContext) */}
-      {isTelegramModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            e.stopPropagation();
-            closeOverlay();
-          }}
-        >
+      {isTelegramModalOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full sm:max-w-lg max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
+            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeOverlay();
+            }}
+          >
+            <div
+              className="w-full sm:max-w-lg max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] overflow-hidden animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Consistent Warm Editorial Paper Header */}
@@ -1248,7 +1267,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
 
                   {/* Step 1 Sticky Footer */}
-                  <div className="px-5 py-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
+                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
                     <button
                       type="button"
                       onClick={closeOverlay}
@@ -1469,7 +1488,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
 
                   {/* Step 2 Sticky Footer */}
-                  <div className="px-5 py-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
+                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -1499,116 +1518,120 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               )}
             </form>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
       {/* Part Options & Edit Sheet */}
-      {activePart && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-          onClick={(e) => {
-            e.stopPropagation();
-            setActivePartId(null);
-          }}
-        >
+      {activePart &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeOverlay();
+            }}
           >
-            <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
-              <div className="flex items-center gap-2 min-w-0">
-                <Pencil size={16} className="text-[#181715] flex-shrink-0" />
-                <h3 className="font-sans text-base font-extrabold text-[#181715] truncate m-0">
-                  Edit Part
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActivePartId(null)}
-                className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
-                aria-label="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleSavePartDetails} className="flex flex-col gap-3.5">
-              <div>
-                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                  Part Name
-                </label>
-                <input
-                  type="text"
-                  value={partFormName}
-                  onChange={(e) => setPartFormName(e.target.value)}
-                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
-                  placeholder="e.g. Day 01"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                  Topic Subtitle
-                </label>
-                <input
-                  type="text"
-                  value={partFormTitle}
-                  onChange={(e) => setPartFormTitle(e.target.value)}
-                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
-                  placeholder="Optional description or topic..."
-                />
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                  Video Link
-                </label>
-                <div className="relative flex items-center">
-                  <Link2 size={14} className="absolute left-3 text-[#78716C] pointer-events-none" />
-                  <input
-                    type="url"
-                    value={partFormLink}
-                    onChange={(e) => setPartFormLink(e.target.value)}
-                    className="w-full font-sans text-xs pl-8 pr-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
-                    placeholder="https://..."
-                  />
+            <div
+              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Pencil size={16} className="text-[#181715] flex-shrink-0" />
+                  <h3 className="font-sans text-base font-extrabold text-[#181715] truncate m-0">
+                    Edit Part
+                  </h3>
                 </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-[#EFECE6]">
                 <button
                   type="button"
-                  onClick={() => {
-                    handleDeletePart(activePart.id);
-                    setActivePartId(null);
-                  }}
-                  className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-sans font-semibold text-[#DC2626] hover:bg-red-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={closeOverlay}
+                  className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
+                  aria-label="Close"
                 >
-                  <Trash2 size={14} />
-                  <span>Delete</span>
+                  <X size={18} />
                 </button>
+              </div>
 
-                <div className="flex items-center gap-2">
+              <form onSubmit={handleSavePartDetails} className="flex flex-col gap-3.5">
+                <div>
+                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                    Part Name
+                  </label>
+                  <input
+                    type="text"
+                    value={partFormName}
+                    onChange={(e) => setPartFormName(e.target.value)}
+                    className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                    placeholder="e.g. Day 01"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                    Topic Subtitle
+                  </label>
+                  <input
+                    type="text"
+                    value={partFormTitle}
+                    onChange={(e) => setPartFormTitle(e.target.value)}
+                    className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                    placeholder="Optional description or topic..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                    Video Link
+                  </label>
+                  <div className="relative flex items-center">
+                    <Link2 size={14} className="absolute left-3 text-[#78716C] pointer-events-none" />
+                    <input
+                      type="url"
+                      value={partFormLink}
+                      onChange={(e) => setPartFormLink(e.target.value)}
+                      className="w-full font-sans text-xs pl-8 pr-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                      placeholder="https://..."
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-[#EFECE6]">
                   <button
                     type="button"
-                    onClick={() => setActivePartId(null)}
-                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                    onClick={() => {
+                      handleDeletePart(activePart.id);
+                      closeOverlay();
+                    }}
+                    className="min-h-[40px] px-3 py-2 rounded-xl text-xs font-sans font-semibold text-[#DC2626] hover:bg-red-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    Cancel
+                    <Trash2 size={14} />
+                    <span>Delete</span>
                   </button>
-                  <button
-                    type="submit"
-                    disabled={!partFormName.trim()}
-                    className="min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
-                  >
-                    Save
-                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={closeOverlay}
+                      className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!partFormName.trim()}
+                      className="min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </form>
+            </div>
+          </div>,
+          document.body
+        )}
     </>
   );
 };
