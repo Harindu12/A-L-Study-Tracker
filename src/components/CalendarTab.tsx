@@ -408,14 +408,14 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
                 onTouchStart={(e) => e.stopPropagation()}
                 aria-label={`Play video for ${task.title}`}
                 title="Open video in new tab"
-                className="relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors hover:brightness-95 cursor-pointer flex-shrink-0"
+                className="relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border transition-transform hover:scale-105 active:scale-95 cursor-pointer flex-shrink-0"
                 style={{
-                  backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
-                  borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+                  backgroundColor: isWatched ? '#EFECE6' : `${task.softPalette.accent}16`,
+                  borderColor: isWatched ? '#DFDBD2' : `${task.softPalette.accent}38`,
                   color: isWatched ? '#78716C' : task.softPalette.accent,
                 }}
               >
-                <Play size={11} className="fill-current ml-0.5" />
+                <Play size={10} className="fill-current ml-[1.5px]" />
               </a>
             )}
             <button
@@ -684,13 +684,13 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         )}
       </div>
 
-      {/* Right Controls: Completion Check Circle (omitted for Breaks) + Compact Play Link under corner */}
+      {/* Right Controls: Completion Check Circle (omitted for Breaks) + Soft Circular Play Button */}
       {(showDoneControl || safeVideoLink) && (
         <div
           className={`flex flex-shrink-0 ${
             isCompact
               ? 'items-center gap-1 -mr-1'
-              : 'flex-col items-end justify-between self-stretch -mr-1.5 -my-0.5'
+              : 'flex-col items-center justify-between self-stretch -mr-1.5 -my-0.5 w-9'
           }`}
         >
           {showDoneControl && (
@@ -702,7 +702,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
               }}
               className={`${
                 isCompact ? 'w-8 h-9' : 'w-9 h-9 -mt-0.5'
-              } flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
+              } flex items-center justify-center rounded-full hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
               aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
               title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
             >
@@ -728,17 +728,16 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
               onPointerDown={(e) => e.stopPropagation()}
               aria-label={`Play video for ${task.title}`}
               title="Open video in new tab"
-              className={`relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors hover:brightness-95 cursor-pointer flex-shrink-0 ${
-                isCompact ? '' : 'mr-1 mb-0.5'
+              className={`relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border transition-transform hover:scale-105 active:scale-95 cursor-pointer flex-shrink-0 ${
+                isCompact ? '' : 'mb-1'
               }`}
               style={{
-                backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
-                borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+                backgroundColor: isWatched ? '#EFECE6' : `${task.softPalette.accent}16`,
+                borderColor: isWatched ? '#DFDBD2' : `${task.softPalette.accent}38`,
                 color: isWatched ? '#78716C' : task.softPalette.accent,
-                boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.05)',
               }}
             >
-              <Play size={11} className="fill-current ml-0.5" />
+              <Play size={10} className="fill-current ml-[1.5px]" />
             </a>
           )}
         </div>
