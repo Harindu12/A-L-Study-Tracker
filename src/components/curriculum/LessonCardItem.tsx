@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Lesson, LessonPart } from '../../types';
 import { useStore } from '../../store';
 import { useNavigation } from '../../navigation';
+import { useSakugaFeedback } from '../../sakugaFeedback';
 import { getSubjectColorById } from '../../utils/colors';
 import {
   parseTelegramPost,
@@ -45,7 +46,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 }) => {
   const { subjects, updateLesson, updateLessonParts, deleteLesson, markLessonDone, dailyEntries, saveDailyEntry } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
+  const { triggerCompletionVfx } = useSakugaFeedback();
   const accentColor = getSubjectColorById(lesson.subjectId, subjects);
+  const [poppingPartIds, setPoppingPartIds] = useState<Record<string, boolean>>({});
 
   const [newPartName, setNewPartName] = useState('');
   const [editingPartNames, setEditingPartNames] = useState<Record<string, string>>({});
@@ -206,10 +209,21 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   const isFullyComplete = lesson.done || allPartsComplete;
 
   // Toggle done state directly
-  const handleToggleDone = (e?: React.MouseEvent) => {
+  const handleToggleDone = (e?: React.MouseEvent<HTMLElement>) => {
     if (e) e.stopPropagation();
     if (!isFullyComplete) {
+      const targetEl = e?.currentTarget || null;
       markLessonDone(lesson.id, todayStr());
+      triggerCompletionVfx({
+        targetEl,
+        color: accentColor,
+        variant: 'milestone',
+        title: `${lesson.name} Complete!`,
+        subtitle:
+          parts.length > 0
+            ? `All ${parts.length} parts watched · Revisits scheduled`
+            : 'Marked complete · Revisits scheduled',
+      });
     } else {
       updateLessonParts(
         lesson.id,
@@ -404,9 +418,38 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     closeOverlay();
   };
 
-  const handleToggleWatched = (partId: string, watched: boolean) => {
+  const handleToggleWatched = (
+    partId: string,
+    watched: boolean,
+    targetEl?: HTMLElement | null
+  ) => {
     const updated = parts.map((p) => (p.id === partId ? { ...p, watched } : p));
     updateLessonParts(lesson.id, updated);
+
+    if (watched) {
+      setPoppingPartIds((prev) => ({ ...prev, [partId]: true }));
+      window.setTimeout(() => {
+        setPoppingPartIds((prev) => {
+          if (!prev[partId]) return prev;
+          const next = { ...prev };
+          delete next[partId];
+          return next;
+        });
+      }, 360);
+
+      const justCompletedLesson =
+        !isFullyComplete && updated.length > 0 && updated.every((p) => p.watched);
+
+      triggerCompletionVfx({
+        targetEl,
+        color: justCompletedLesson ? '#16A34A' : accentColor,
+        variant: justCompletedLesson ? 'milestone' : 'tick',
+        title: justCompletedLesson ? `${lesson.name} Complete!` : undefined,
+        subtitle: justCompletedLesson
+          ? `All ${updated.length} parts watched · Revisits scheduled`
+          : undefined,
+      });
+    }
 
     // Sync to today's dailyEntry for real-time live activity tracking across tabs
     const today = todayStr();
@@ -734,11 +777,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                           aria-checked={part.watched}
                           aria-label={`Mark ${part.name} done`}
                           title={part.watched ? 'Done' : 'Mark done'}
-                          onClick={() => handleToggleWatched(part.id, !part.watched)}
+                          onClick={(e) => handleToggleWatched(part.id, !part.watched, e.currentTarget)}
                           className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
                         >
                           <span
                             className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border ${
+                              poppingPartIds[part.id] ? 'sakuga-spring-pop' : ''
+                            } ${
                               part.watched
                                 ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
                                 : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/check:border-[#181715]'
@@ -929,9 +974,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 {/* Option 2: Mark Done / Mark Incomplete */}
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
+                    handleToggleDone(e);
                     closeOverlay();
-                    handleToggleDone();
                   }}
                   className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
                 >

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
+import { useSakugaFeedback } from '../sakugaFeedback';
 import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
@@ -45,6 +46,8 @@ import {
   FileText,
   GraduationCap,
   Play,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 
 interface CalendarTabProps {
@@ -218,7 +221,7 @@ interface AgendaTask {
 
 function useLongPressTask(
   task: AgendaTask,
-  onToggle: (task: AgendaTask) => void,
+  onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void,
   onLongPress: (task: AgendaTask) => void
 ) {
   const timerRef = React.useRef<number | null>(null);
@@ -290,12 +293,12 @@ function useLongPressTask(
   const handleMouseUp = () => clearTimer();
   const handleMouseLeave = () => clearTimer();
 
-  const handleClick = () => {
+  const handleClick = (e: React.MouseEvent<HTMLElement>) => {
     if (isLongPressTriggered.current) {
       isLongPressTriggered.current = false;
       return;
     }
-    onToggle(task);
+    onToggle(task, e.currentTarget);
   };
 
   return {
@@ -318,7 +321,7 @@ function useLongPressTask(
 
 interface AgendaTaskRowProps {
   task: AgendaTask;
-  onToggle: (task: AgendaTask) => void;
+  onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void;
   onLongPress: (task: AgendaTask) => void;
 }
 
@@ -334,6 +337,18 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
     onLongPress
   );
   const isWatched = task.done;
+  const prevWatchedRef = useRef(isWatched);
+  const [justPopped, setJustPopped] = useState(false);
+
+  useEffect(() => {
+    if (!prevWatchedRef.current && isWatched) {
+      setJustPopped(true);
+      const timer = window.setTimeout(() => setJustPopped(false), 360);
+      prevWatchedRef.current = isWatched;
+      return () => window.clearTimeout(timer);
+    }
+    prevWatchedRef.current = isWatched;
+  }, [isWatched]);
 
   return (
     <div
@@ -361,14 +376,16 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onToggle(task);
+            onToggle(task, e.currentTarget);
           }}
           className="w-10 h-10 -ml-2 -my-1.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
           aria-label={isWatched ? 'Mark incomplete' : 'Mark watched'}
           title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
         >
           <span
-            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+            className={`w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors ${
+              justPopped ? 'sakuga-spring-pop' : ''
+            }`}
             style={{
               borderColor: isWatched ? task.accentColor : `${task.accentColor}88`,
               backgroundColor: isWatched ? task.accentColor : '#FFFDF9',
@@ -471,7 +488,7 @@ interface TimelineTaskCardProps {
   isSwapTarget?: boolean;
   isSnapTarget?: boolean;
   previewShiftPx?: number;
-  onToggle: (task: AgendaTask) => void;
+  onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void;
   onOpenMenu: (task: AgendaTask) => void;
   onGripPointerDown: (e: React.PointerEvent, task: AgendaTask) => void;
 }
@@ -489,6 +506,19 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   onGripPointerDown,
 }) => {
   const isWatched = task.done;
+  const prevWatchedRef = useRef(isWatched);
+  const [justPopped, setJustPopped] = useState(false);
+
+  useEffect(() => {
+    if (!prevWatchedRef.current && isWatched) {
+      setJustPopped(true);
+      const timer = window.setTimeout(() => setJustPopped(false), 360);
+      prevWatchedRef.current = isWatched;
+      return () => window.clearTimeout(timer);
+    }
+    prevWatchedRef.current = isWatched;
+  }, [isWatched]);
+
   const isBreak = !!task.isBreak;
   const safeVideoLink = isValidHttpUrl(task.videoLink) ? task.videoLink!.trim() : '';
   const showDoneControl = !isBreak;
@@ -669,7 +699,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onToggle(task);
+            onToggle(task, e.currentTarget);
           }}
           className={`${
             isCompact ? 'w-9 h-9 -mr-1.5' : 'w-10 h-10 -mr-2 -mt-1'
@@ -678,7 +708,9 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
         >
           <span
-            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+            className={`w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors ${
+              justPopped ? 'sakuga-spring-pop' : ''
+            }`}
             style={{
               borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
               backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
@@ -715,7 +747,7 @@ interface DayTimelineViewProps {
   tasks: AgendaTask[];
   isViewingToday: boolean;
   nowMinutes: number;
-  onToggle: (task: AgendaTask) => void;
+  onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void;
   onOpenMenu: (task: AgendaTask) => void;
   onReorderTaskTime: (
     draggedTask: AgendaTask,
@@ -1350,10 +1382,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     updateLessonParts,
     importState,
   } = useStore();
+  const { soundEnabled, toggleSound, triggerCompletionVfx } = useSakugaFeedback();
 
   const today = todayStr();
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [filterMode, setFilterMode] = useState<'today' | 'tomorrow' | 'all' | 'custom'>('today');
+  const [showAllCarryOver, setShowAllCarryOver] = useState<boolean>(false);
 
   // Mobile collapsible month grid
   const [isMonthGridExpanded, setIsMonthGridExpanded] = useState<boolean>(false);
@@ -2108,12 +2142,21 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     });
   };
 
-  const handleToggleTask = (task: AgendaTask) => {
+  const handleToggleTask = (task: AgendaTask, sourceEl?: HTMLElement | null) => {
     if (task.isBreak) return;
+
+    const markingDone = !task.done;
 
     if (task.source === 'revisit') {
       if (typeof updateRevisit === 'function') {
-        updateRevisit(task.originalId, { done: !task.done });
+        updateRevisit(task.originalId, { done: markingDone });
+      }
+      if (markingDone) {
+        triggerCompletionVfx({
+          targetEl: sourceEl,
+          color: task.accentColor,
+          variant: 'tick',
+        });
       }
       return;
     }
@@ -2132,26 +2175,158 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
     if (task.source === 'hour') {
       const updatedHours = (targetEntry.hours || []).map((h) =>
-        h.id === task.originalId ? { ...h, done: !h.done } : h
+        h.id === task.originalId ? { ...h, done: markingDone } : h
       );
       saveFn(targetDate, { ...targetEntry, hours: updatedHours });
     } else {
-      const nextDone = !task.done;
-
       if (task.lessonId && task.partId) {
         const lesson = lessons.find((l) => l.id === task.lessonId);
         if (lesson && lesson.parts) {
           const updatedParts = lesson.parts.map((p) =>
-            p.id === task.partId ? { ...p, watched: nextDone } : p
+            p.id === task.partId ? { ...p, watched: markingDone } : p
           );
           updateLessonParts(task.lessonId, updatedParts);
         }
       }
 
       const updatedSubjects = (targetEntry.subjects || []).map((s) =>
-        s.id === task.originalId ? { ...s, studied: nextDone } : s
+        s.id === task.originalId ? { ...s, studied: markingDone } : s
       );
       saveFn(targetDate, { ...targetEntry, subjects: updatedSubjects });
+    }
+
+    if (markingDone) {
+      const todayCountable =
+        targetDate === today ? getTasksForDate(today).filter((t) => !t.isBreak) : [];
+      const remainingToday = todayCountable.filter((t) => !t.done && t.id !== task.id);
+      const completesToday =
+        targetDate === today && todayCountable.length > 0 && remainingToday.length === 0;
+
+      const linkedLesson = task.lessonId ? lessons.find((l) => l.id === task.lessonId) : undefined;
+      const completesLesson = Boolean(
+        linkedLesson &&
+          !linkedLesson.done &&
+          linkedLesson.parts &&
+          linkedLesson.parts.length > 0 &&
+          linkedLesson.parts.every((p) => (p.id === task.partId ? true : p.watched))
+      );
+
+      if (completesToday) {
+        triggerCompletionVfx({
+          targetEl: sourceEl,
+          color: '#16A34A',
+          variant: 'milestone',
+          title: "All Today's Tasks Complete!",
+          subtitle: `${todayCountable.length} study ${todayCountable.length === 1 ? 'task' : 'tasks'} finished · ${Math.max(1, streak)}d streak`,
+        });
+      } else if (completesLesson && linkedLesson) {
+        triggerCompletionVfx({
+          targetEl: sourceEl,
+          color: '#16A34A',
+          variant: 'milestone',
+          title: `${linkedLesson.name} Mastered!`,
+          subtitle: 'All lesson parts watched · Revisits scheduled',
+        });
+      } else {
+        triggerCompletionVfx({
+          targetEl: sourceEl,
+          color: task.accentColor,
+          variant: 'tick',
+        });
+      }
+    }
+  };
+
+  const handleMoveCarryOverToToday = (tasksToMove: AgendaTask[]) => {
+    const saveFn = saveDailyEntry || updateDailyEntry;
+    if (typeof saveFn !== 'function' || tasksToMove.length === 0) return;
+
+    const entriesDraft: Record<string, DailyEntry> = { ...dailyEntries };
+    let nextTodayEntry: DailyEntry = entriesDraft[today]
+      ? {
+          ...entriesDraft[today],
+          hours: [...(entriesDraft[today].hours || [])],
+          subjects: [...(entriesDraft[today].subjects || [])],
+        }
+      : {
+          date: today,
+          hours: [],
+          subjects: [],
+          teachback: '',
+          notes: '',
+        };
+
+    const touchedPastDates = new Set<string>();
+
+    for (const task of tasksToMove) {
+      const pastEntry = entriesDraft[task.date];
+      if (!pastEntry) continue;
+
+      const nextStartTime = getDefaultStartTimeForDate(today, today, nextTodayEntry);
+
+      if (task.source === 'hour') {
+        const existingHour = (pastEntry.hours || []).find((h) => h.id === task.originalId);
+        if (!existingHour) continue;
+
+        entriesDraft[task.date] = {
+          ...pastEntry,
+          hours: (pastEntry.hours || []).filter((h) => h.id !== task.originalId),
+        };
+        touchedPastDates.add(task.date);
+
+        nextTodayEntry = {
+          ...nextTodayEntry,
+          hours: [
+            ...(nextTodayEntry.hours || []),
+            {
+              ...existingHour,
+              id: uid(),
+              startTime: nextStartTime,
+              done: false,
+            },
+          ],
+        };
+      } else if (task.source === 'subject') {
+        const existingSubj = (pastEntry.subjects || []).find((s) => s.id === task.originalId);
+        if (!existingSubj) continue;
+
+        entriesDraft[task.date] = {
+          ...pastEntry,
+          subjects: (pastEntry.subjects || []).filter((s) => s.id !== task.originalId),
+        };
+        touchedPastDates.add(task.date);
+
+        nextTodayEntry = {
+          ...nextTodayEntry,
+          subjects: [
+            ...(nextTodayEntry.subjects || []),
+            {
+              ...existingSubj,
+              id: uid(),
+              startTime: nextStartTime,
+            },
+          ],
+        };
+      }
+    }
+
+    touchedPastDates.forEach((d) => {
+      saveFn(d, entriesDraft[d]);
+    });
+    saveFn(today, nextTodayEntry);
+  };
+
+  const handleDismissCarryOver = (task: AgendaTask) => {
+    const pastEntry = dailyEntries[task.date];
+    if (!pastEntry) return;
+    if (task.source === 'hour') {
+      updateEntryForDate(task.date, {
+        hours: (pastEntry.hours || []).filter((h) => h.id !== task.originalId),
+      });
+    } else if (task.source === 'subject') {
+      updateEntryForDate(task.date, {
+        subjects: (pastEntry.subjects || []).filter((s) => s.id !== task.originalId),
+      });
     }
   };
 
@@ -2216,6 +2391,30 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const showDueRevisitsStrip =
     (filterMode === 'today' || (filterMode === 'custom' && selectedDate === today)) &&
     dueRevisits.length > 0;
+
+  // Unfinished non-break study tasks from previous days
+  const carryOverTasks = useMemo(() => {
+    const items: AgendaTask[] = [];
+    const pastDates = Object.keys(dailyEntries)
+      .filter((d) => d < today)
+      .sort((a, b) => b.localeCompare(a));
+
+    for (const dateStr of pastDates) {
+      const dayTasks = getTasksForDate(dateStr);
+      for (const t of dayTasks) {
+        if (t.isBreak || t.done || t.source === 'revisit') continue;
+        if (t.source === 'subject' && t.lessonId && !lessons.some((l) => l.id === t.lessonId)) {
+          continue;
+        }
+        items.push(t);
+      }
+    }
+    return items;
+  }, [dailyEntries, today, lessons, subjects, revisits, nowMinutes]);
+
+  const showCarryOverStrip =
+    (filterMode === 'today' || (filterMode === 'custom' && selectedDate === today)) &&
+    carryOverTasks.length > 0;
 
   const streak = useMemo(
     () => calculateStudyStreak(dailyEntries, revisits || [], today, lessons),
@@ -2580,7 +2779,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             >
               <button
                 type="button"
-                onClick={() => updateRevisit(r.id, { done: true })}
+                onClick={(e) => {
+                  const isClearingAll = dueRevisits.length === 1;
+                  updateRevisit(r.id, { done: true });
+                  triggerCompletionVfx({
+                    targetEl: e.currentTarget,
+                    color: isClearingAll ? '#16A34A' : accentColor,
+                    variant: isClearingAll ? 'milestone' : 'tick',
+                    title: isClearingAll ? 'All Due Reviews Complete!' : undefined,
+                    subtitle: isClearingAll ? 'Spaced repetition caught up for today' : undefined,
+                  });
+                }}
                 aria-label={`Complete review for ${lesson?.name || 'lesson'}`}
                 className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
               >
@@ -2623,6 +2832,119 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           );
         })}
       </div>
+    </section>
+  );
+
+  const visibleCarryOverTasks = showAllCarryOver ? carryOverTasks : carryOverTasks.slice(0, 4);
+
+  const carryOverCard = showCarryOverStrip && (
+    <section className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+      <div className="px-4 sm:px-5 py-3 border-b border-[#EFECE6] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <Clock size={15} className="text-[#D97706] flex-shrink-0" />
+          <h2 className="font-sans text-sm font-bold text-[#181715] m-0 truncate">
+            Carry-Over
+          </h2>
+          <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
+            ({carryOverTasks.length})
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => handleMoveCarryOverToToday(carryOverTasks)}
+          className="inline-flex items-center gap-1 text-xs font-sans font-semibold text-[#181715] hover:text-[#57534E] transition-colors cursor-pointer whitespace-nowrap"
+        >
+          <span>{carryOverTasks.length > 1 ? 'Move all to Today' : 'Move to Today'}</span>
+          <ArrowRight size={13} />
+        </button>
+      </div>
+
+      <div className="divide-y divide-[#EFECE6]">
+        {visibleCarryOverTasks.map((task) => {
+          const missedDateLabel = new Date(task.date.replace(/-/g, '/')).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+          });
+
+          return (
+            <div
+              key={task.id}
+              className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-2.5 sm:gap-3"
+            >
+              <button
+                type="button"
+                onClick={(e) => handleToggleTask(task, e.currentTarget)}
+                aria-label={`Mark ${task.title} complete`}
+                title="Mark complete"
+                className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
+              >
+                <span
+                  className="w-5 h-5 rounded-full border-[1.75px] bg-[#FFFDF9] block transition-colors group-hover:border-[#16A34A]"
+                  style={{ borderColor: `${task.accentColor}88` }}
+                />
+              </button>
+
+              <div className="flex-1 min-w-0">
+                <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
+                  {task.title}
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs font-sans text-[#78716C] tabular-nums">
+                  <span
+                    className="inline-flex items-center gap-1.5 font-semibold"
+                    style={{ color: task.accentColor }}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-[3px] flex-shrink-0"
+                      style={{ backgroundColor: task.accentColor }}
+                      aria-hidden="true"
+                    />
+                    <span>{task.subjectLabel}</span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-[#D97706] font-semibold">{missedDateLabel}</span>
+                  {task.duration && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{task.duration}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 flex-shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleMoveCarryOverToToday([task])}
+                  title="Move to Today's schedule"
+                  className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[11px] font-sans font-semibold text-[#181715] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Move
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDismissCarryOver(task)}
+                  aria-label={`Dismiss ${task.title}`}
+                  title="Dismiss missed task"
+                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#A8A29E] hover:text-[#DC2626] hover:bg-[#DC2626]/8 transition-colors cursor-pointer"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {carryOverTasks.length > 4 && (
+        <button
+          type="button"
+          onClick={() => setShowAllCarryOver((prev) => !prev)}
+          className="w-full py-2.5 border-t border-[#EFECE6] text-xs font-sans font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF]/60 transition-colors cursor-pointer"
+        >
+          {showAllCarryOver ? 'Show fewer' : `Show all ${carryOverTasks.length} unfinished tasks`}
+        </button>
+      )}
     </section>
   );
 
@@ -2895,8 +3217,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           </div>
         </div>
 
-        {/* Right / Main Column: Unified Due for Review + Agenda */}
+        {/* Right / Main Column: Carry-Over + Unified Due for Review + Agenda */}
         <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4 sm:gap-5 min-w-0">
+          {carryOverCard}
           {dueRevisitsCard}
 
           {tasksToRender.length === 0 ? (
@@ -3082,6 +3405,24 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       {currentTargetEntry.teachback || currentTargetEntry.notes
                         ? currentTargetEntry.teachback || currentTargetEntry.notes
                         : 'Teach-back summary & mistake log'}
+                    </div>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleSound}
+                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+                    {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715]">
+                      Completion Chimes
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      {soundEnabled ? 'On · Plays soft chimes with bursts' : 'Muted · Visual bursts only'}
                     </div>
                   </div>
                 </button>
@@ -3845,7 +4186,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   {!liveActionTask.isBreak && (
                     <button
                       type="button"
-                      onClick={() => handleToggleTask(liveActionTask)}
+                      onClick={(e) => handleToggleTask(liveActionTask, e.currentTarget)}
                       className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                     >
                       <div

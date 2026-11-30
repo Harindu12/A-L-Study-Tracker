@@ -5,6 +5,7 @@ import { RevisitTab } from './components/RevisitTab';
 import { LessonsTab } from './components/LessonsTab';
 import { BottomNav, DesktopNavRail, useQuickAddAction } from './components/BottomNav';
 import { NavigationProvider, useNavigation } from './navigation';
+import { SakugaFeedbackProvider } from './sakugaFeedback';
 import { useStore } from './store';
 import { ArrowLeft, Plus } from 'lucide-react';
 
@@ -97,7 +98,9 @@ function AppContent() {
 function App() {
   return (
     <NavigationProvider>
-      <AppContent />
+      <SakugaFeedbackProvider>
+        <AppContent />
+      </SakugaFeedbackProvider>
     </NavigationProvider>
   );
 }

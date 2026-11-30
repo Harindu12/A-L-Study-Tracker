@@ -5,6 +5,7 @@ import { StatTile } from './ui/StatTile';
 import { Calendar, AlertCircle, Check, Clock, CheckCircle2 } from 'lucide-react';
 import { getSubjectColorById } from '../utils/colors';
 import { Revisit } from '../types';
+import { useSakugaFeedback } from '../sakugaFeedback';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -31,6 +32,7 @@ function formatRelativeLabel(deltaDays: number): string {
 
 export const RevisitTab = () => {
   const { revisits, subjects, lessons, updateRevisit } = useStore();
+  const { triggerCompletionVfx } = useSakugaFeedback();
   const today = todayStr();
   const [activeView, setActiveView] = useState<'pending' | 'completed'>('pending');
 
@@ -75,7 +77,17 @@ export const RevisitTab = () => {
         {/* 44px touch target single-tap circular completion button */}
         <button
           type="button"
-          onClick={() => updateRevisit(r.id, { done: true })}
+          onClick={(e) => {
+            const isClearingAllDue = bucket !== 'upcoming' && overdue.length + dueToday.length === 1;
+            updateRevisit(r.id, { done: true });
+            triggerCompletionVfx({
+              targetEl: e.currentTarget,
+              color: accentColor,
+              variant: isClearingAllDue ? 'milestone' : 'tick',
+              title: isClearingAllDue ? 'All Reviews Caught Up!' : undefined,
+              subtitle: isClearingAllDue ? 'Zero due reviews left today' : undefined,
+            });
+          }}
           aria-label={`Mark ${lesson?.name || 'revisit'} complete`}
           className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
         >
