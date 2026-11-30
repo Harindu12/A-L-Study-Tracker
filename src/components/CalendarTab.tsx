@@ -328,7 +328,6 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
   onLongPress,
 }) => {
   const isBreak = !!task.isBreak;
-  const safeVideoLink = isValidHttpUrl(task.videoLink) ? task.videoLink!.trim() : '';
   const interactionProps = useLongPressTask(
     task,
     isBreak ? onLongPress : onToggle,
@@ -397,26 +396,6 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
               <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums whitespace-nowrap hidden sm:inline">
                 {task.timeRangeLabel}
               </span>
-            )}
-            {safeVideoLink && (
-              <a
-                href={safeVideoLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                onMouseDown={(e) => e.stopPropagation()}
-                onTouchStart={(e) => e.stopPropagation()}
-                aria-label={`Play video for ${task.title}`}
-                title="Open video in new tab"
-                className="relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border transition-transform hover:scale-105 active:scale-95 cursor-pointer flex-shrink-0"
-                style={{
-                  backgroundColor: isWatched ? '#EFECE6' : `${task.softPalette.accent}16`,
-                  borderColor: isWatched ? '#DFDBD2' : `${task.softPalette.accent}38`,
-                  color: isWatched ? '#78716C' : task.softPalette.accent,
-                }}
-              >
-                <Play size={10} className="fill-current ml-[1.5px]" />
-              </a>
             )}
             <button
               type="button"
@@ -684,63 +663,49 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         )}
       </div>
 
-      {/* Right Controls: Completion Check Circle (omitted for Breaks) + Soft Circular Play Button */}
-      {(showDoneControl || safeVideoLink) && (
-        <div
-          className={`flex flex-shrink-0 ${
-            isCompact
-              ? 'items-center gap-1 -mr-1'
-              : 'flex-col items-center justify-between self-stretch -mr-1.5 -my-0.5 w-9'
-          }`}
+      {/* Right Completion Check Circle (omitted for Breaks) */}
+      {showDoneControl && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(task);
+          }}
+          className={`${
+            isCompact ? 'w-9 h-9 -mr-1.5' : 'w-10 h-10 -mr-2 -mt-1'
+          } relative z-10 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
+          aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
+          title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
         >
-          {showDoneControl && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggle(task);
-              }}
-              className={`${
-                isCompact ? 'w-8 h-9' : 'w-9 h-9 -mt-0.5'
-              } flex items-center justify-center rounded-full hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
-              aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
-              title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-            >
-              <span
-                className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
-                style={{
-                  borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
-                  backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
-                  color: '#FFFDF9',
-                }}
-              >
-                {isWatched && <Check size={10} strokeWidth={3} />}
-              </span>
-            </button>
-          )}
+          <span
+            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+            style={{
+              borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
+              backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
+              color: '#FFFDF9',
+            }}
+          >
+            {isWatched && <Check size={10} strokeWidth={3} />}
+          </span>
+        </button>
+      )}
 
-          {safeVideoLink && (
-            <a
-              href={safeVideoLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              onPointerDown={(e) => e.stopPropagation()}
-              aria-label={`Play video for ${task.title}`}
-              title="Open video in new tab"
-              className={`relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-[26px] h-[26px] rounded-full border transition-transform hover:scale-105 active:scale-95 cursor-pointer flex-shrink-0 ${
-                isCompact ? '' : 'mb-1'
-              }`}
-              style={{
-                backgroundColor: isWatched ? '#EFECE6' : `${task.softPalette.accent}16`,
-                borderColor: isWatched ? '#DFDBD2' : `${task.softPalette.accent}38`,
-                color: isWatched ? '#78716C' : task.softPalette.accent,
-              }}
-            >
-              <Play size={10} className="fill-current ml-[1.5px]" />
-            </a>
-          )}
-        </div>
+      {/* Clean Invisible Corner Tap Zone to open linked Curriculum video */}
+      {safeVideoLink && (
+        <a
+          href={safeVideoLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+          aria-label={`Open video for ${task.title}`}
+          title="Tap corner to open video"
+          className={
+            isCompact
+              ? 'absolute inset-y-0 right-9 w-10 z-10 cursor-pointer'
+              : 'absolute bottom-0 right-0 w-12 top-9 z-10 cursor-pointer'
+          }
+        />
       )}
     </div>
   );
@@ -3829,6 +3794,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         (() => {
           const liveActionTask = displayedTasks.find((t) => t.id === actionTask.id) || actionTask;
           const isWatched = liveActionTask.done;
+          const safeActionVideoLink = isValidHttpUrl(liveActionTask.videoLink)
+            ? liveActionTask.videoLink!.trim()
+            : '';
 
           return createPortal(
             <div
@@ -3905,6 +3873,33 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         </div>
                       </div>
                     </button>
+                  )}
+
+                  {safeActionVideoLink && (
+                    <a
+                      href={safeActionVideoLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => closeOverlay()}
+                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                    >
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
+                        style={{
+                          backgroundColor: liveActionTask.softPalette.bg,
+                          borderColor: liveActionTask.softPalette.border,
+                          color: liveActionTask.softPalette.accent,
+                        }}
+                      >
+                        <Play size={16} className="fill-current ml-0.5" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="font-sans font-bold text-sm text-[#181715]">Open Video</div>
+                        <div className="text-xs font-sans text-[#78716C]">
+                          Watch lesson part in a new tab
+                        </div>
+                      </div>
+                    </a>
                   )}
 
                   {liveActionTask.source !== 'revisit' && (
