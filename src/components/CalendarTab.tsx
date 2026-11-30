@@ -668,8 +668,23 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   const PX_PER_HOUR = 100;
   const PX_PER_MIN = PX_PER_HOUR / 60;
   const MIN_CARD_HEIGHT = 44;
+  const MAX_CARD_HEIGHT = 114;
   const GAP_PX = 4;
   const TOP_PAD = 12;
+  const MIN_HOUR_LABEL_GAP_PX = 28;
+
+  const getTargetTaskHeightPx = (durationMinutes: number): number => {
+    const safeDuration = Math.max(1, durationMinutes);
+    if (safeDuration <= 60) {
+      return Math.max(MIN_CARD_HEIGHT, Math.round(safeDuration * PX_PER_MIN - GAP_PX));
+    }
+    const base60Px = Math.round(60 * PX_PER_MIN - GAP_PX); // 96px
+    const extraCapPx = MAX_CARD_HEIGHT - base60Px; // 18px
+    const taperedExtra = Math.round(
+      extraCapPx * (1 - Math.exp(-(safeDuration - 60) / 140))
+    );
+    return Math.min(MAX_CARD_HEIGHT, base60Px + taperedExtra);
+  };
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef<boolean>(false);
@@ -693,15 +708,25 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
       });
 
     if (timed.length === 0) {
+      const defaultStartHour = 8;
+      const defaultEndHour = 18;
+      const linearMinuteToY = (minute: number) =>
+        TOP_PAD + ((minute - defaultStartHour * 60) / 60) * PX_PER_HOUR;
+      const linearYToMinute = (y: number) =>
+        defaultStartHour * 60 + ((y - TOP_PAD) / PX_PER_HOUR) * 60;
+
       return {
-        startHour: 8,
-        endHour: 18,
-        totalHeightPx: 10 * PX_PER_HOUR + TOP_PAD * 2,
+        startHour: defaultStartHour,
+        endHour: defaultEndHour,
+        railHeightPx: (defaultEndHour - defaultStartHour) * PX_PER_HOUR,
+        totalHeightPx: (defaultEndHour - defaultStartHour) * PX_PER_HOUR + TOP_PAD * 2,
         placed: [] as {
           task: AgendaTask;
           topPx: number;
           heightPx: number;
         }[],
+        minuteToY: linearMinuteToY,
+        yToMinute: linearYToMinute,
       };
     }
 
@@ -731,7 +756,97 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     }
 
     const startHour = Math.max(0, minHour);
-    const baseEndHour = Math.min(24, Math.max(startHour + 1, maxHour));
+    const endHour = Math.min(24, Math.max(startHour + 1, maxHour));
+    const minBoundMin = startHour * 60;
+    const maxBoundMin = endHour * 60;
+
+    // Build piecewise time-to-Y anchors so <=60m blocks keep 100 px/hr and >60m blocks compress cleanly
+    const boundarySet = new Set<number>();
+    for (let h = startHour; h <= endHour; h++) {
+      boundarySet.add(h * 60);
+    }
+    const taskSpans = timed.map((task) => {
+      const s = task.startMinutes!;
+      const e = s + task.durationMinutes;
+      const targetSpanPx = getTargetTaskHeightPx(task.durationMinutes) + GAP_PX;
+      const compressedRate =
+        task.durationMinutes > 60 ? targetSpanPx / task.durationMinutes : PX_PER_MIN;
+      return {
+        start: s,
+        end: e,
+        isLong: task.durationMinutes > 60,
+        rate: compressedRate,
+      };
+    });
+
+    for (const span of taskSpans) {
+      if (span.start > minBoundMin && span.start < maxBoundMin) boundarySet.add(span.start);
+      if (span.end > minBoundMin && span.end < maxBoundMin) boundarySet.add(span.end);
+    }
+
+    const boundaries = Array.from(boundarySet).sort((a, b) => a - b);
+    const anchors: { minute: number; y: number }[] = [{ minute: boundaries[0], y: TOP_PAD }];
+
+    for (let i = 0; i < boundaries.length - 1; i++) {
+      const segStart = boundaries[i];
+      const segEnd = boundaries[i + 1];
+      const covering = taskSpans.filter((sp) => sp.start <= segStart && sp.end >= segEnd);
+
+      let segRate = PX_PER_MIN;
+      if (covering.length > 0 && covering.every((sp) => sp.isLong)) {
+        segRate = Math.max(...covering.map((sp) => sp.rate));
+      }
+
+      const prevY = anchors[anchors.length - 1].y;
+      anchors.push({
+        minute: segEnd,
+        y: prevY + (segEnd - segStart) * segRate,
+      });
+    }
+
+    const minuteToY = (minute: number): number => {
+      if (anchors.length === 0) return TOP_PAD;
+      if (minute <= anchors[0].minute) {
+        return anchors[0].y - (anchors[0].minute - minute) * PX_PER_MIN;
+      }
+      const last = anchors[anchors.length - 1];
+      if (minute >= last.minute) {
+        return last.y + (minute - last.minute) * PX_PER_MIN;
+      }
+      for (let i = 0; i < anchors.length - 1; i++) {
+        const a = anchors[i];
+        const b = anchors[i + 1];
+        if (minute >= a.minute && minute <= b.minute) {
+          const span = b.minute - a.minute;
+          if (span <= 0) return a.y;
+          const ratio = (minute - a.minute) / span;
+          return a.y + ratio * (b.y - a.y);
+        }
+      }
+      return last.y;
+    };
+
+    const yToMinute = (y: number): number => {
+      if (anchors.length === 0) return minBoundMin;
+      if (y <= anchors[0].y) {
+        return anchors[0].minute - (anchors[0].y - y) / PX_PER_MIN;
+      }
+      const last = anchors[anchors.length - 1];
+      if (y >= last.y) {
+        return last.minute + (y - last.y) / PX_PER_MIN;
+      }
+      for (let i = 0; i < anchors.length - 1; i++) {
+        const a = anchors[i];
+        const b = anchors[i + 1];
+        if (y >= a.y && y <= b.y) {
+          const dy = b.y - a.y;
+          if (dy <= 0) return a.minute;
+          const ratio = (y - a.y) / dy;
+          return a.minute + ratio * (b.minute - a.minute);
+        }
+      }
+      return last.minute;
+    };
 
     // Always keep cards full width in one clean sequential stack
     let prevBottomPx = -Infinity;
@@ -742,23 +857,34 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     }[] = [];
 
     for (const task of timed) {
-      const idealTop = TOP_PAD + ((task.startMinutes! - startHour * 60) / 60) * PX_PER_HOUR + 2;
+      const startMin = task.startMinutes!;
+      const endMin = startMin + task.durationMinutes;
+      const idealTop = minuteToY(startMin) + 2;
       const topPx =
         prevBottomPx === -Infinity ? idealTop : Math.max(idealTop, prevBottomPx + GAP_PX);
-      const heightPx = Math.max(MIN_CARD_HEIGHT, Math.round(task.durationMinutes * PX_PER_MIN - GAP_PX));
+      const naturalSpan = minuteToY(endMin) - minuteToY(startMin) - GAP_PX;
+      const heightPx = Math.max(
+        MIN_CARD_HEIGHT,
+        Math.min(MAX_CARD_HEIGHT, Math.round(naturalSpan))
+      );
       prevBottomPx = topPx + heightPx;
       placed.push({ task, topPx, heightPx });
     }
 
+    const railEndY = minuteToY(endHour * 60);
     const maxBottomPx = placed.reduce((max, item) => Math.max(max, item.topPx + item.heightPx), 0);
-    const neededEndHour = Math.ceil((maxBottomPx - TOP_PAD) / PX_PER_HOUR) + startHour;
-    const endHour = Math.min(24, Math.max(baseEndHour, neededEndHour));
-    const totalHeightPx = Math.max(
-      (endHour - startHour) * PX_PER_HOUR + TOP_PAD * 2,
-      maxBottomPx + TOP_PAD
-    );
+    const railHeightPx = Math.max(0, Math.round(Math.max(railEndY - TOP_PAD, maxBottomPx - TOP_PAD)));
+    const totalHeightPx = Math.max(railEndY + TOP_PAD, maxBottomPx + TOP_PAD);
 
-    return { startHour, endHour, totalHeightPx, placed };
+    return {
+      startHour,
+      endHour,
+      railHeightPx,
+      totalHeightPx,
+      placed,
+      minuteToY,
+      yToMinute,
+    };
   }, [tasks, isViewingToday, nowMinutes, PX_PER_MIN]);
 
   const handleGripPointerDown = (e: React.PointerEvent, task: AgendaTask) => {
@@ -818,7 +944,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         targetMinutes = hoveredItem.task.startMinutes;
         swapTaskId = hoveredItem.task.id;
       } else {
-        const rawMin = layout.startHour * 60 + ((clampedTop - TOP_PAD - 2) / PX_PER_HOUR) * 60;
+        const rawMin = layout.yToMinute(clampedTop - 2);
         const snapped = Math.round(rawMin / 15) * 15;
         targetMinutes = Math.max(minMinutes, Math.min(maxMinutes, snapped));
       }
@@ -871,24 +997,51 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     onOpenMenu(task);
   };
 
-  const hoursList = useMemo(() => {
-    const arr: number[] = [];
+  const hoursMeta = useMemo(() => {
+    const endY = layout.minuteToY(layout.endHour * 60);
+    const result: {
+      hour: number;
+      topPx: number;
+      nextHourPx: number;
+      showLabel: boolean;
+      showHalfHour: boolean;
+      isCompressedSpan: boolean;
+    }[] = [];
+
+    let lastShownLabelY = -Infinity;
     for (let h = layout.startHour; h <= layout.endHour; h++) {
-      arr.push(h);
+      const topPx = layout.minuteToY(h * 60);
+      const nextHourPx = h < layout.endHour ? layout.minuteToY((h + 1) * 60) : topPx + PX_PER_HOUR;
+      const spanPx = nextHourPx - topPx;
+      const isBoundary = h === layout.startHour || h === layout.endHour;
+      const fitsAboveEnd = endY - topPx >= 24;
+      const fitsBelowPrev = topPx - lastShownLabelY >= MIN_HOUR_LABEL_GAP_PX;
+      const showLabel = isBoundary || (fitsBelowPrev && fitsAboveEnd);
+
+      if (showLabel) {
+        lastShownLabelY = topPx;
+      }
+
+      result.push({
+        hour: h,
+        topPx,
+        nextHourPx,
+        showLabel,
+        showHalfHour: h < layout.endHour && spanPx >= 56,
+        isCompressedSpan: h < layout.endHour && spanPx < 56,
+      });
     }
-    return arr;
-  }, [layout.startHour, layout.endHour]);
+    return result;
+  }, [layout]);
 
   const showLiveLine =
     isViewingToday &&
     nowMinutes >= layout.startHour * 60 &&
     nowMinutes <= layout.endHour * 60;
-  const liveTopPx = TOP_PAD + ((nowMinutes - layout.startHour * 60) / 60) * PX_PER_HOUR;
+  const liveTopPx = layout.minuteToY(nowMinutes);
   const liveClock = formatClockTime12h(nowMinutes).clock;
 
-  const dragPreviewTopPx = dragState
-    ? TOP_PAD + ((dragState.targetMinutes - layout.startHour * 60) / 60) * PX_PER_HOUR
-    : 0;
+  const dragPreviewTopPx = dragState ? layout.minuteToY(dragState.targetMinutes) : 0;
   const dragPreviewClock = dragState ? formatClockTime12h(dragState.targetMinutes) : null;
   const draggedTaskObj = dragState
     ? layout.placed.find((p) => p.task.id === dragState.taskId)?.task
@@ -905,56 +1058,62 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         <div
           style={{
             top: `${TOP_PAD}px`,
-            height: `${Math.max(0, (layout.endHour - layout.startHour) * PX_PER_HOUR)}px`,
+            height: `${layout.railHeightPx}px`,
           }}
           className="absolute left-[40px] sm:left-[48px] w-px bg-[#E4E0D8] pointer-events-none"
           aria-hidden="true"
         />
 
         {/* Hour Rail Labels, Tick Marks & Half-Hour Dashed Guides */}
-        {hoursList.map((h) => {
-          const topPx = TOP_PAD + (h - layout.startHour) * PX_PER_HOUR;
+        {hoursMeta.map(({ hour: h, topPx, nextHourPx, showLabel, showHalfHour, isCompressedSpan }) => {
           const h24 = h % 24;
           const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
           const meridiem = h24 >= 12 ? 'PM' : 'AM';
-          const isNearLive = showLiveLine && Math.abs(nowMinutes - h * 60) <= 15;
-          const hasHalfHour = h < layout.endHour;
+          const isNearLive = showLiveLine && Math.abs(liveTopPx - topPx) <= 18;
+          const isNearDrag = Boolean(dragState) && Math.abs(dragPreviewTopPx - topPx) <= 18;
+          const hideLabel = !showLabel || isNearLive || isNearDrag;
 
           return (
             <React.Fragment key={h}>
+              {showLabel && (
+                <div
+                  style={{ top: `${topPx - 7}px` }}
+                  className={`absolute left-0 w-[36px] sm:w-[44px] pr-1 text-right pointer-events-none select-none transition-opacity ${
+                    hideLabel ? 'opacity-0' : 'opacity-100'
+                  }`}
+                >
+                  <span className="text-[11px] font-sans font-semibold text-[#57534E] tabular-nums leading-none">
+                    {h12}
+                  </span>
+                  <span className="text-[9.5px] font-sans font-semibold text-[#A8A29E] uppercase ml-0.5 leading-none">
+                    {meridiem}
+                  </span>
+                </div>
+              )}
+
+              {/* Hour tick nub on spine + subtle horizontal hairline (suppressed inside compressed spans) */}
               <div
-                style={{ top: `${topPx - 7}px` }}
-                className={`absolute left-0 w-[36px] sm:w-[44px] pr-1 text-right pointer-events-none select-none transition-opacity ${
-                  isNearLive ? 'opacity-0' : 'opacity-100'
+                style={{ top: `${topPx}px` }}
+                className={`absolute left-[37px] sm:left-[45px] w-[4px] h-px pointer-events-none ${
+                  showLabel ? 'bg-[#D6D1C7]' : 'bg-[#E4E0D8]'
                 }`}
-              >
-                <span className="text-[11px] font-sans font-semibold text-[#57534E] tabular-nums leading-none">
-                  {h12}
-                </span>
-                <span className="text-[9.5px] font-sans font-semibold text-[#A8A29E] uppercase ml-0.5 leading-none">
-                  {meridiem}
-                </span>
-              </div>
-
-              {/* Hour tick nub on spine + horizontal hairline */}
-              <div
-                style={{ top: `${topPx}px` }}
-                className="absolute left-[37px] sm:left-[45px] w-[4px] h-px bg-[#D6D1C7] pointer-events-none"
               />
-              <div
-                style={{ top: `${topPx}px` }}
-                className="absolute left-[41px] sm:left-[49px] right-0 border-t border-[#EFECE6] pointer-events-none"
-              />
+              {!isCompressedSpan && (
+                <div
+                  style={{ top: `${topPx}px` }}
+                  className="absolute left-[41px] sm:left-[49px] right-0 border-t border-[#EFECE6] pointer-events-none"
+                />
+              )}
 
-              {/* Half-hour tick & faint dashed guide for 30-min task alignment */}
-              {hasHalfHour && (
+              {/* Half-hour tick & faint dashed guide for standard-scale spans */}
+              {showHalfHour && (
                 <>
                   <div
-                    style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
+                    style={{ top: `${(topPx + nextHourPx) / 2}px` }}
                     className="absolute left-[38px] sm:left-[46px] w-[3px] h-px bg-[#E4E0D8] pointer-events-none"
                   />
                   <div
-                    style={{ top: `${topPx + PX_PER_HOUR / 2}px` }}
+                    style={{ top: `${(topPx + nextHourPx) / 2}px` }}
                     className="absolute left-[41px] sm:left-[49px] right-0 border-t border-dashed border-[#EFECE6]/85 pointer-events-none"
                   />
                 </>
