@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Subject } from '../../types';
+import { useSakugaFeedback } from '../../sakugaFeedback';
 import { Pencil, X, Trash2, AlertTriangle } from 'lucide-react';
 
 interface AddSubjectModalProps {
@@ -15,6 +16,7 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
   onAdd,
 }) => {
   const [name, setName] = useState('');
+  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -27,6 +29,10 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim()) {
+      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
+        'button[type="submit"]'
+      ) as HTMLElement | null;
+      emitButtonBurstVfx(submitBtn);
       onAdd({ name: name.trim() });
     }
   };
@@ -79,7 +85,7 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
             <button
               type="submit"
               disabled={!name.trim()}
-              className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+              className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
             >
               Add Subject
             </button>
@@ -200,6 +206,7 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
   onSave,
 }) => {
   const [name, setName] = useState('');
+  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (subject) {
@@ -212,6 +219,10 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim()) {
+      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
+        'button[type="submit"]'
+      ) as HTMLElement | null;
+      emitButtonBurstVfx(submitBtn);
       onSave(subject.id, name.trim());
     }
   };
@@ -264,7 +275,7 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
             <button
               type="submit"
               disabled={!name.trim()}
-              className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+              className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
             >
               Save Changes
             </button>

@@ -131,13 +131,13 @@ input[type="checkbox"]:checked::before {
   transform: scale(1);
 }
 
-/* Sakuga VFX Completion Micro-Interactions */
+/* Sakuga VFX Completion & Tactile Micro-Interactions */
 @keyframes sakuga-spring-pop {
   0% {
-    transform: scale(0.72);
+    transform: scale(0.7);
   }
   42% {
-    transform: scale(1.32);
+    transform: scale(1.34);
   }
   72% {
     transform: scale(0.92);
@@ -147,92 +147,77 @@ input[type="checkbox"]:checked::before {
   }
 }
 
-@keyframes sakuga-ring-expand {
+@keyframes sakuga-toast-smear {
   0% {
-    transform: translate(-50%, -50%) scale(0.32);
-    opacity: 0.92;
-  }
-  100% {
-    transform: translate(-50%, -50%) scale(2.35);
+    transform: translateY(-14px) scaleX(1.12) scaleY(0.86);
     opacity: 0;
   }
-}
-
-@keyframes sakuga-particle-fly {
-  0% {
-    transform: translate(-50%, -50%) rotate(var(--sakuga-rot, 0deg)) scale(0.45);
-    opacity: 1;
-  }
-  30% {
+  58% {
+    transform: translateY(2px) scaleX(0.97) scaleY(1.03);
     opacity: 1;
   }
   100% {
-    transform: translate(
-        calc(-50% + var(--sakuga-tx, 0px)),
-        calc(-50% + var(--sakuga-ty, 0px))
-      )
-      rotate(calc(var(--sakuga-rot, 0deg) + var(--sakuga-spin, 45deg)))
-      scale(0.15);
-    opacity: 0;
-  }
-}
-
-@keyframes sakuga-spark-streak {
-  0% {
-    transform: translate(-50%, -50%) rotate(var(--sakuga-angle, 0deg)) translateY(-6px) scaleY(0.35);
-    opacity: 0.95;
-  }
-  45% {
-    opacity: 1;
-  }
-  100% {
-    transform: translate(-50%, -50%) rotate(var(--sakuga-angle, 0deg))
-      translateY(calc(-1 * var(--sakuga-dist, 34px))) scaleY(1.15);
-    opacity: 0;
-  }
-}
-
-@keyframes sakuga-banner-in {
-  0% {
-    transform: translateY(-10px) scale(0.94);
-    opacity: 0;
-  }
-  65% {
-    transform: translateY(2px) scale(1.02);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(0) scale(1);
+    transform: translateY(0) scaleX(1) scaleY(1);
     opacity: 1;
   }
 }
 
-.sakuga-spring-pop {
+@keyframes sakuga-knob-smear {
+  0% {
+    transform: scaleX(1.36) scaleY(0.84);
+  }
+  55% {
+    transform: scaleX(0.92) scaleY(1.08);
+  }
+  100% {
+    transform: scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes sakuga-track-wash {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+.sakuga-pressable {
+  transition: transform 150ms cubic-bezier(0.22, 1.4, 0.36, 1), background-color 150ms ease,
+    border-color 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+
+:root[data-sakuga-vfx='on'] .sakuga-pressable:not(:disabled):active {
+  transform: scaleX(1.035) scaleY(0.93);
+}
+
+:root[data-sakuga-vfx='on'] .sakuga-spring-pop {
   animation: sakuga-spring-pop 340ms cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
 }
 
-.sakuga-ring {
-  animation: sakuga-ring-expand 460ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+:root[data-sakuga-vfx='on'] .sakuga-banner {
+  animation: sakuga-toast-smear 280ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
 }
 
-.sakuga-particle {
-  animation: sakuga-particle-fly var(--sakuga-dur, 520ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+:root[data-sakuga-vfx='on'] .sakuga-knob-smear {
+  animation: sakuga-knob-smear 240ms cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
 }
 
-.sakuga-streak {
-  animation: sakuga-spark-streak var(--sakuga-dur, 420ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-.sakuga-banner {
-  animation: sakuga-banner-in 280ms cubic-bezier(0.22, 1.3, 0.36, 1) forwards;
+:root[data-sakuga-vfx='on'] .sakuga-track-wash {
+  animation: sakuga-track-wash 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .sakuga-pressable:not(:disabled):active {
+    transform: none !important;
+  }
   .sakuga-spring-pop,
-  .sakuga-ring,
-  .sakuga-particle,
-  .sakuga-streak,
-  .sakuga-banner {
+  .sakuga-banner,
+  .sakuga-knob-smear,
+  .sakuga-track-wash {
     animation-duration: 1ms !important;
   }
 }

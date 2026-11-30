@@ -4,6 +4,8 @@ import { Subject } from '../../types';
 import { useStore } from '../../store';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import { useNavigation } from '../../navigation';
+import { useSakugaFeedback } from '../../sakugaFeedback';
+import { SakugaProgressBar } from '../ui/SakugaControls';
 import { LessonCardItem } from './LessonCardItem';
 import { calculateSubjectMetrics } from '../../utils/subjectMetrics';
 import { getSubjectColorById } from '../../utils/colors';
@@ -20,6 +22,7 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   onAdd,
 }) => {
   const [name, setName] = useState('');
+  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -32,6 +35,10 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim()) {
+      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
+        'button[type="submit"]'
+      ) as HTMLElement | null;
+      emitButtonBurstVfx(submitBtn);
       onAdd(name.trim());
     }
   };
@@ -84,7 +91,7 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
             <button
               type="submit"
               disabled={!name.trim()}
-              className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+              className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
             >
               Add Lesson
             </button>
@@ -104,6 +111,7 @@ interface SubjectLessonListProps {
 export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, onBack }) => {
   const { subjects, lessons, addLesson } = useStore();
   const { activeOverlay, openOverlay, closeOverlay } = useNavigation();
+  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   const [expandedLessonIds, setExpandedLessonIds] = useState<Record<string, boolean>>({});
 
@@ -153,8 +161,11 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
 
         <button
           type="button"
-          onClick={() => openOverlay('curriculum-add-lesson')}
-          className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          onClick={(e) => {
+            emitButtonBurstVfx(e.currentTarget);
+            openOverlay('curriculum-add-lesson');
+          }}
+          className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
         >
           <Plus size={15} strokeWidth={2.4} />
           <span>Add Lesson</span>
@@ -176,12 +187,11 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
           </div>
         </div>
 
-        <div className="w-full h-2 rounded-full bg-[#EFECE6] overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all duration-300"
-            style={{ width: `${metrics.percentage}%`, backgroundColor: accentColor }}
-          />
-        </div>
+        <SakugaProgressBar
+          percentage={metrics.percentage}
+          color={accentColor}
+          heightClass="h-2"
+        />
 
         <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t border-[#EFECE6] text-xs font-sans text-[#78716C] tabular-nums">
           <span>

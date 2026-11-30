@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Calendar, X } from 'lucide-react';
+import { useSakugaFeedback } from '../../sakugaFeedback';
 
 interface ExamDateModalProps {
   currentDate?: string;
@@ -16,6 +17,7 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
   onSave,
 }) => {
   const [date, setDate] = useState(currentDate || '');
+  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -28,6 +30,10 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (date) {
+      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
+        'button[type="submit"]'
+      ) as HTMLElement | null;
+      emitButtonBurstVfx(submitBtn);
       onSave(date);
     }
   };
@@ -87,7 +93,7 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
             <button
               type="submit"
               disabled={!date}
-              className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
+              className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
             >
               Save Exam Date
             </button>

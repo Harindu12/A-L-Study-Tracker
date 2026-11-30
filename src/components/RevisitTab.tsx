@@ -6,6 +6,7 @@ import { Calendar, AlertCircle, Check, Clock, CheckCircle2 } from 'lucide-react'
 import { getSubjectColorById } from '../utils/colors';
 import { Revisit } from '../types';
 import { useSakugaFeedback } from '../sakugaFeedback';
+import { SakugaSegmentedControl } from './ui/SakugaControls';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -188,30 +189,15 @@ export const RevisitTab = () => {
           Topics to Review
         </h2>
 
-        <div className="inline-flex bg-[#EDEAE2] p-1 rounded-xl border border-[#E4E0D8]">
-          <button
-            type="button"
-            className={`min-h-[36px] py-1.5 px-3 rounded-lg font-sans font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-              activeView === 'pending'
-                ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
-                : 'text-[#78716C] hover:text-[#181715]'
-            }`}
-            onClick={() => setActiveView('pending')}
-          >
-            Pending ({totalPendingCount})
-          </button>
-          <button
-            type="button"
-            className={`min-h-[36px] py-1.5 px-3 rounded-lg font-sans font-semibold text-xs transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
-              activeView === 'completed'
-                ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
-                : 'text-[#78716C] hover:text-[#181715]'
-            }`}
-            onClick={() => setActiveView('completed')}
-          >
-            Completed ({completedRevisits.length})
-          </button>
-        </div>
+        <SakugaSegmentedControl
+          value={activeView}
+          onChange={setActiveView}
+          options={[
+            { id: 'pending', label: `Pending (${totalPendingCount})` },
+            { id: 'completed', label: `Completed (${completedRevisits.length})` },
+          ]}
+          buttonClassName="min-h-[36px] py-1.5 px-3 font-sans font-semibold text-xs"
+        />
       </div>
 
       {/* Active View Body */}
