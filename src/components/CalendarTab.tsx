@@ -44,6 +44,7 @@ import {
   Calculator,
   FileText,
   GraduationCap,
+  Play,
 } from 'lucide-react';
 
 interface CalendarTabProps {
@@ -51,6 +52,16 @@ interface CalendarTabProps {
 }
 
 const GENERAL_CATEGORIES = ['Study Block', 'Revision', 'Past Paper', 'Tuition', 'Notes', 'Break'] as const;
+
+function isValidHttpUrl(raw?: string): boolean {
+  if (!raw || !raw.trim()) return false;
+  try {
+    const url = new URL(raw.trim());
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 function parseStartTimeToMinutes(startTime?: string, legacyTime?: string): number | null {
   const raw = (startTime || legacyTime || '').trim();
@@ -201,6 +212,8 @@ interface AgendaTask {
   subjectId?: string;
   lessonId?: string;
   partId?: string;
+  isBreak?: boolean;
+  videoLink?: string;
 }
 
 function useLongPressTask(
@@ -314,39 +327,59 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
   onToggle,
   onLongPress,
 }) => {
-  const interactionProps = useLongPressTask(task, onToggle, onLongPress);
+  const isBreak = !!task.isBreak;
+  const safeVideoLink = isValidHttpUrl(task.videoLink) ? task.videoLink!.trim() : '';
+  const interactionProps = useLongPressTask(
+    task,
+    isBreak ? onLongPress : onToggle,
+    onLongPress
+  );
   const isWatched = task.done;
 
   return (
     <div
       {...interactionProps}
-      title="Tap to toggle · Hold or use menu to edit or delete"
+      title={isBreak ? 'Tap to edit or delete' : 'Tap to toggle · Hold or use menu to edit or delete'}
       className={`group px-4 sm:px-5 py-3 transition-colors cursor-pointer flex items-start gap-3 select-none ${
         isWatched ? 'bg-[#F6F4EF]/70 hover:bg-[#F6F4EF]' : 'bg-[#FFFDF9] hover:bg-[#F6F4EF]/55'
       }`}
     >
-      {/* 40px touch target around 18px soft-tinted circle */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggle(task);
-        }}
-        className="w-10 h-10 -ml-2 -my-1.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
-        aria-label={isWatched ? 'Mark incomplete' : 'Mark watched'}
-        title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-      >
-        <span
-          className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+      {/* Left Status Control: Non-interactive coffee badge for Breaks, 40px touch tick circle otherwise */}
+      {isBreak ? (
+        <div
+          className="w-8 h-8 mt-0.5 rounded-[10px] border flex items-center justify-center flex-shrink-0 transition-colors"
           style={{
-            borderColor: isWatched ? task.accentColor : `${task.accentColor}88`,
-            backgroundColor: isWatched ? task.accentColor : '#FFFDF9',
-            color: '#FFFDF9',
+            backgroundColor: isWatched ? '#F6F4EF' : task.softPalette.bg,
+            borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+            color: isWatched ? '#9C968D' : task.softPalette.accent,
           }}
+          aria-hidden="true"
         >
-          {isWatched && <Check size={10} strokeWidth={3} />}
-        </span>
-      </button>
+          <Coffee size={14} strokeWidth={1.9} />
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle(task);
+          }}
+          className="w-10 h-10 -ml-2 -my-1.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
+          aria-label={isWatched ? 'Mark incomplete' : 'Mark watched'}
+          title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+        >
+          <span
+            className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+            style={{
+              borderColor: isWatched ? task.accentColor : `${task.accentColor}88`,
+              backgroundColor: isWatched ? task.accentColor : '#FFFDF9',
+              color: '#FFFDF9',
+            }}
+          >
+            {isWatched && <Check size={10} strokeWidth={3} />}
+          </span>
+        </button>
+      )}
 
       {/* Main Content */}
       <div className="flex-1 min-w-0">
@@ -364,6 +397,26 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
               <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums whitespace-nowrap hidden sm:inline">
                 {task.timeRangeLabel}
               </span>
+            )}
+            {safeVideoLink && (
+              <a
+                href={safeVideoLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                aria-label={`Play video for ${task.title}`}
+                title="Open video in new tab"
+                className="relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors hover:brightness-95 cursor-pointer flex-shrink-0"
+                style={{
+                  backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
+                  borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+                  color: isWatched ? '#78716C' : task.softPalette.accent,
+                }}
+              >
+                <Play size={11} className="fill-current ml-0.5" />
+              </a>
             )}
             <button
               type="button"
@@ -457,6 +510,9 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   onGripPointerDown,
 }) => {
   const isWatched = task.done;
+  const isBreak = !!task.isBreak;
+  const safeVideoLink = isValidHttpUrl(task.videoLink) ? task.videoLink!.trim() : '';
+  const showDoneControl = !isBreak;
   const isCompact = heightPx < 64;
   const isTall = heightPx >= 104;
   const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 122;
@@ -628,30 +684,65 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         )}
       </div>
 
-      {/* Right Completion Check Circle */}
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggle(task);
-        }}
-        className={`${
-          isCompact ? 'w-9 h-9 -mr-1.5' : 'w-10 h-10 -mr-2 -mt-1'
-        } flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
-        aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
-        title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-      >
-        <span
-          className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
-          style={{
-            borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
-            backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
-            color: '#FFFDF9',
-          }}
+      {/* Right Controls: Completion Check Circle (omitted for Breaks) + Compact Play Link under corner */}
+      {(showDoneControl || safeVideoLink) && (
+        <div
+          className={`flex flex-shrink-0 ${
+            isCompact
+              ? 'items-center gap-1 -mr-1'
+              : 'flex-col items-end justify-between self-stretch -mr-1.5 -my-0.5'
+          }`}
         >
-          {isWatched && <Check size={10} strokeWidth={3} />}
-        </span>
-      </button>
+          {showDoneControl && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggle(task);
+              }}
+              className={`${
+                isCompact ? 'w-8 h-9' : 'w-9 h-9 -mt-0.5'
+              } flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
+              aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
+              title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+            >
+              <span
+                className="w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors"
+                style={{
+                  borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
+                  backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
+                  color: '#FFFDF9',
+                }}
+              >
+                {isWatched && <Check size={10} strokeWidth={3} />}
+              </span>
+            </button>
+          )}
+
+          {safeVideoLink && (
+            <a
+              href={safeVideoLink}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              aria-label={`Play video for ${task.title}`}
+              title="Open video in new tab"
+              className={`relative after:absolute after:-inset-1.5 inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors hover:brightness-95 cursor-pointer flex-shrink-0 ${
+                isCompact ? '' : 'mr-1 mb-0.5'
+              }`}
+              style={{
+                backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
+                borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
+                color: isWatched ? '#78716C' : task.softPalette.accent,
+                boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.05)',
+              }}
+            >
+              <Play size={11} className="fill-current ml-0.5" />
+            </a>
+          )}
+        </div>
+      )}
     </div>
   );
 };
@@ -1937,6 +2028,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const startTime = startMinutes !== null ? minutesToHHMM(startMinutes) : undefined;
         const timeRangeLabel =
           startMinutes !== null ? formatTimeRange12h(startMinutes, durationMinutes) : undefined;
+        const isBreakAutoDone = isBreak
+          ? dateStr < today
+            ? true
+            : dateStr > today
+            ? false
+            : startMinutes !== null && nowMinutes >= startMinutes + durationMinutes
+          : false;
 
         result.push({
           id: `h_${dateStr}_${h.id}`,
@@ -1952,10 +2050,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           startMinutes,
           durationMinutes,
           timeRangeLabel,
-          done: !!h.done,
+          done: isBreak ? isBreakAutoDone : !!h.done,
           accentColor: softPalette.accent,
           softPalette,
           subjectId: resolvedSubj?.id,
+          isBreak,
         });
       });
     }
@@ -1970,6 +2069,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         const partName = part ? part.name : '';
 
         const isWatched = part ? !!part.watched : !!s.studied;
+        const safeVideoLink =
+          part?.videoLink && isValidHttpUrl(part.videoLink) ? part.videoLink.trim() : undefined;
 
         const title = partName ? `${lessonName} · ${partName}` : lessonName;
         const softPalette = getSoftSubjectPaletteById(s.subjectId, subjects);
@@ -2001,6 +2102,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           subjectId: s.subjectId,
           lessonId: s.lessonId,
           partId: s.partId,
+          videoLink: safeVideoLink,
         });
       });
     }
@@ -2043,6 +2145,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   };
 
   const handleToggleTask = (task: AgendaTask) => {
+    if (task.isBreak) return;
+
     if (task.source === 'revisit') {
       if (typeof updateRevisit === 'function') {
         updateRevisit(task.originalId, { done: !task.done });
@@ -2271,7 +2375,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     });
 
     return upcomingTasks;
-  }, [filterMode, selectedDate, today, dailyEntries, subjects, lessons, revisits]);
+  }, [filterMode, selectedDate, today, nowMinutes, dailyEntries, subjects, lessons, revisits]);
 
   const tasksToRender = useMemo(() => {
     if (!searchQuery.trim()) return displayedTasks;
@@ -2285,7 +2389,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     );
   }, [displayedTasks, searchQuery]);
 
-  const tasksCompletedCount = tasksToRender.filter((t) => t.done).length;
+  const countableTasks = tasksToRender.filter((t) => !t.isBreak);
+  const tasksCompletedCount = countableTasks.filter((t) => t.done).length;
+  const tasksTotalCount = countableTasks.length;
 
   const activeDisplayDate =
     filterMode === 'tomorrow' ? addDays(today, 1) : filterMode === 'all' ? today : selectedDate;
@@ -2567,7 +2673,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <span className="hidden sm:inline">{formattedHeaderDateLong}</span>
             </div>
             <div className="text-[11px] sm:text-xs font-sans text-[#78716C] tabular-nums mt-0.5">
-              {tasksCompletedCount}/{tasksToRender.length} done · {streak}d streak
+              {tasksTotalCount > 0 ? `${tasksCompletedCount}/${tasksTotalCount} done · ` : ''}
+              {streak}d streak
             </div>
           </div>
 
@@ -2875,9 +2982,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     <h2 className="font-sans font-bold text-xs uppercase tracking-wider text-[#78716C] m-0">
                       Schedule
                     </h2>
-                    <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
-                      {tasksCompletedCount}/{tasksToRender.length}
-                    </span>
+                    {tasksTotalCount > 0 && (
+                      <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
+                        {tasksCompletedCount}/{tasksTotalCount}
+                      </span>
+                    )}
                   </div>
 
                   {unscheduledTasks.length > 0 && (
@@ -2923,9 +3032,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <h2 className="font-sans font-bold text-xs uppercase tracking-wider text-[#78716C] m-0">
                   Agenda
                 </h2>
-                <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
-                  {tasksCompletedCount}/{tasksToRender.length}
-                </span>
+                {tasksTotalCount > 0 && (
+                  <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
+                    {tasksCompletedCount}/{tasksTotalCount}
+                  </span>
+                )}
               </div>
 
               <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
@@ -3739,7 +3850,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         color: liveActionTask.softPalette.accent,
                       }}
                     >
-                      <BookOpen size={16} />
+                      {renderTaskSubjectIcon(liveActionTask, 16)}
                     </div>
                     <div className="min-w-0">
                       <h3 className="font-sans text-sm sm:text-base font-bold text-[#181715] truncate m-0">
@@ -3763,37 +3874,39 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </div>
 
                 <div className="flex flex-col gap-2">
-                  {/* Quick Toggle: Watched / Done */}
-                  <button
-                    type="button"
-                    onClick={() => handleToggleTask(liveActionTask)}
-                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                  >
-                    <div
-                      className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
-                      style={{
-                        backgroundColor: isWatched ? liveActionTask.softPalette.accent : '#F6F4EF',
-                        borderColor: isWatched ? liveActionTask.softPalette.accent : '#E4E0D8',
-                        color: isWatched ? '#FFFDF9' : '#78716C',
-                      }}
+                  {/* Quick Toggle: Watched / Done (hidden for auto-completing Break cards) */}
+                  {!liveActionTask.isBreak && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTask(liveActionTask)}
+                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                     >
-                      <Check size={16} strokeWidth={2.5} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="font-sans font-bold text-sm text-[#181715]">
-                        {liveActionTask.source === 'subject'
-                          ? isWatched
-                            ? 'Watched'
-                            : 'Mark as Watched'
-                          : isWatched
-                          ? 'Completed'
-                          : 'Mark as Done'}
+                      <div
+                        className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
+                        style={{
+                          backgroundColor: isWatched ? liveActionTask.softPalette.accent : '#F6F4EF',
+                          borderColor: isWatched ? liveActionTask.softPalette.accent : '#E4E0D8',
+                          color: isWatched ? '#FFFDF9' : '#78716C',
+                        }}
+                      >
+                        <Check size={16} strokeWidth={2.5} />
                       </div>
-                      <div className="text-xs font-sans text-[#78716C]">
-                        {isWatched ? 'Tap to mark incomplete' : 'Tap to complete this task'}
+                      <div className="flex-1 min-w-0">
+                        <div className="font-sans font-bold text-sm text-[#181715]">
+                          {liveActionTask.source === 'subject'
+                            ? isWatched
+                              ? 'Watched'
+                              : 'Mark as Watched'
+                            : isWatched
+                            ? 'Completed'
+                            : 'Mark as Done'}
+                        </div>
+                        <div className="text-xs font-sans text-[#78716C]">
+                          {isWatched ? 'Tap to mark incomplete' : 'Tap to complete this task'}
+                        </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
+                  )}
 
                   {liveActionTask.source !== 'revisit' && (
                     <button
