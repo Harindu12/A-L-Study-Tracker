@@ -111,7 +111,46 @@ function formatTimeRange12h(startMin: number, durationMins: number): string {
   return `${start.clock} ${start.period} – ${end.clock} ${end.period}`;
 }
 
-function getDefaultStartTimeForDate(targetDate: string, todayDate: string): string {
+function getDefaultStartTimeForDate(
+  targetDate: string,
+  todayDate: string,
+  dayEntry?: DailyEntry
+): string {
+  let maxEndMinutes: number | null = null;
+
+  if (dayEntry) {
+    if (Array.isArray(dayEntry.hours)) {
+      for (const h of dayEntry.hours) {
+        const startMin = parseStartTimeToMinutes(h.startTime, h.time);
+        if (startMin !== null) {
+          const isBreak = h.category?.toLowerCase().trim() === 'break';
+          const durMin = Math.max(1, parseDurationToMinutes(h.duration) || (isBreak ? 15 : 50));
+          const endMin = startMin + durMin;
+          if (maxEndMinutes === null || endMin > maxEndMinutes) {
+            maxEndMinutes = endMin;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(dayEntry.subjects)) {
+      for (const s of dayEntry.subjects) {
+        const startMin = parseStartTimeToMinutes(s.startTime);
+        if (startMin !== null) {
+          const durMin = Math.max(1, parseDurationToMinutes(s.duration) || 45);
+          const endMin = startMin + durMin;
+          if (maxEndMinutes === null || endMin > maxEndMinutes) {
+            maxEndMinutes = endMin;
+          }
+        }
+      }
+    }
+  }
+
+  if (maxEndMinutes !== null) {
+    return minutesToHHMM(Math.min(23 * 60 + 58, maxEndMinutes));
+  }
+
   if (targetDate === todayDate) {
     const now = new Date();
     const nextHour = Math.min(22, Math.max(8, now.getHours() + 1));
@@ -1438,7 +1477,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   // Prefill smart default start and end times whenever Add modal opens
   useEffect(() => {
     if (isAddModalOpen) {
-      const defaultStart = getDefaultStartTimeForDate(activeTargetDate, today);
+      const defaultStart = getDefaultStartTimeForDate(
+        activeTargetDate,
+        today,
+        dailyEntries[activeTargetDate]
+      );
       setNewTaskStartTime(defaultStart);
       setNewTaskEndTime(shiftHHMM(defaultStart, newTaskCategory === 'Break' ? 15 : 50));
       setNewSubjEndTime(shiftHHMM(defaultStart, 45));
