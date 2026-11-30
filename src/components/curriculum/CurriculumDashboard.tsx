@@ -2,7 +2,6 @@ import React from 'react';
 import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
 import { StatTile } from '../ui/StatTile';
-import { SakugaProgressBar } from '../ui/SakugaControls';
 import { ExamDateModal } from './ExamDateModal';
 import {
   AddSubjectModal,
@@ -216,7 +215,12 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
             <span className="font-bold text-[#181715]">{metrics.percentage}%</span>
           </div>
 
-          <SakugaProgressBar percentage={metrics.percentage} color={accentColor} />
+          <div className="w-full h-1.5 rounded-full bg-[#EFECE6] overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{ width: `${metrics.percentage}%`, backgroundColor: accentColor }}
+            />
+          </div>
         </div>
       </div>
     </div>

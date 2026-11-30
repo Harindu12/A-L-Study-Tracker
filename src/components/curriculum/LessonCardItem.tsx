@@ -46,10 +46,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 }) => {
   const { subjects, updateLesson, updateLessonParts, deleteLesson, markLessonDone, dailyEntries, saveDailyEntry } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
-  const { triggerCompletionVfx, emitButtonBurstVfx } = useSakugaFeedback();
+  const { triggerCompletionVfx } = useSakugaFeedback();
   const accentColor = getSubjectColorById(lesson.subjectId, subjects);
   const [poppingPartIds, setPoppingPartIds] = useState<Record<string, boolean>>({});
-  const [poppingPastPaper, setPoppingPastPaper] = useState(false);
 
   const [newPartName, setNewPartName] = useState('');
   const [editingPartNames, setEditingPartNames] = useState<Record<string, string>>({});
@@ -252,10 +251,6 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   const handleAddPart = (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-      'button[type="submit"]'
-    ) as HTMLElement | null;
-    emitButtonBurstVfx(submitBtn);
     const finalName = newPartName.trim() || `Part ${parts.length + 1}`;
     const newPart: LessonPart = {
       id: Math.random().toString(36).slice(2, 10),
@@ -487,18 +482,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     }
   };
 
-  const handleToggleLessonPastPaper = (targetEl?: HTMLElement | null) => {
-    const nextDone = !lesson.pastPaperDone;
-    updateLesson(lesson.id, { pastPaperDone: nextDone });
-    if (nextDone) {
-      setPoppingPastPaper(true);
-      window.setTimeout(() => setPoppingPastPaper(false), 360);
-      triggerCompletionVfx({
-        targetEl,
-        color: '#3D7F63',
-        variant: 'tick',
-      });
-    }
+  const handleToggleLessonPastPaper = () => {
+    updateLesson(lesson.id, { pastPaperDone: !lesson.pastPaperDone });
   };
 
   const handleDeletePart = (partId: string) => {
@@ -830,14 +815,12 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 type="button"
                 role="checkbox"
                 aria-checked={!!lesson.pastPaperDone}
-                onClick={(e) => handleToggleLessonPastPaper(e.currentTarget)}
+                onClick={handleToggleLessonPastPaper}
                 className="w-full min-h-[42px] flex items-center justify-between gap-3 py-1.5 text-left cursor-pointer select-none group/pp"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span
                     className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 transition-colors ${
-                      poppingPastPaper ? 'sakuga-spring-pop' : ''
-                    } ${
                       lesson.pastPaperDone
                         ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
                         : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/pp:border-[#181715]'
@@ -893,7 +876,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 />
                 <button
                   type="submit"
-                  className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap flex-shrink-0"
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-semibold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all whitespace-nowrap flex-shrink-0"
                 >
                   <Plus size={14} strokeWidth={2.4} />
                   <span>Add Part</span>
@@ -1021,10 +1004,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 {/* Option 3: Toggle Lesson Past Paper Done */}
                 <button
                   type="button"
-                  onClick={(e) => {
-                    const targetEl = e.currentTarget;
+                  onClick={() => {
                     closeOverlay();
-                    handleToggleLessonPastPaper(targetEl);
+                    handleToggleLessonPastPaper();
                   }}
                   className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
                     lesson.pastPaperDone
@@ -1142,11 +1124,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </button>
                   <button
                     type="submit"
-                    onClick={(e) => {
-                      if (editTitleValue.trim()) emitButtonBurstVfx(e.currentTarget);
-                    }}
                     disabled={!editTitleValue.trim()}
-                    className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
+                    className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
                   >
                     Save Changes
                   </button>
@@ -1343,12 +1322,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        emitButtonBurstVfx(e.currentTarget);
-                        setImportStep('review');
-                      }}
+                      onClick={() => setImportStep('review')}
                       disabled={previewTelegramParts.length === 0}
-                      className="sakuga-pressable min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
                     >
                       <span>
                         {previewTelegramParts.length > 0
@@ -1577,11 +1553,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     </div>
                     <button
                       type="submit"
-                      onClick={(e) => {
-                        if (previewTelegramParts.length > 0) emitButtonBurstVfx(e.currentTarget);
-                      }}
                       disabled={previewTelegramParts.length === 0}
-                      className="sakuga-pressable min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer whitespace-nowrap"
+                      className="min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       Import
                     </button>
@@ -1692,11 +1665,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     </button>
                     <button
                       type="submit"
-                      onClick={(e) => {
-                        if (partFormName.trim()) emitButtonBurstVfx(e.currentTarget);
-                      }}
                       disabled={!partFormName.trim()}
-                      className="sakuga-pressable min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
+                      className="min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] transition-colors cursor-pointer"
                     >
                       Save
                     </button>

@@ -2,8 +2,6 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '../store';
 import { useNavigation } from '../navigation';
-import { useSakugaFeedback } from '../sakugaFeedback';
-import { SakugaProgressBar } from './ui/SakugaControls';
 import { todayStr, mondayOf, addDays } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
 import {
@@ -53,7 +51,6 @@ interface SubjectPaceData {
 export const StatsTab: React.FC = () => {
   const { subjects, lessons, dailyEntries, revisits, examDate, updateSubject } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   const [customTargets, setCustomTargets] = useState<Record<string, number>>(() => {
     try {
@@ -409,7 +406,15 @@ export const StatsTab: React.FC = () => {
                 </div>
 
                 {/* Progress Bar */}
-                <SakugaProgressBar percentage={pacePct} color={sp.accentColor} />
+                <div className="w-full h-1.5 rounded-full bg-[#EFECE6] overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${pacePct}%`,
+                      backgroundColor: sp.accentColor,
+                    }}
+                  />
+                </div>
 
                 {/* Row Footer: Target Edit & Reset / Remaining */}
                 <div className="flex items-center justify-between gap-2 text-xs font-sans">
@@ -511,11 +516,15 @@ export const StatsTab: React.FC = () => {
                       / {sp.weeklyTarget}
                     </span>
                   </div>
-                  <SakugaProgressBar
-                    percentage={pacePct}
-                    color={sp.accentColor}
-                    className="mt-2.5"
-                  />
+                  <div className="w-full h-1.5 rounded-full bg-[#EFECE6] mt-2.5 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${pacePct}%`,
+                        backgroundColor: sp.accentColor,
+                      }}
+                    />
+                  </div>
                 </div>
 
                 {/* Footer: Editable Target */}
@@ -820,11 +829,8 @@ export const StatsTab: React.FC = () => {
                 )}
                 <button
                   type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
-                    handleSaveTarget();
-                  }}
-                  className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] cursor-pointer"
+                  onClick={handleSaveTarget}
+                  className="flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] transition-colors cursor-pointer"
                 >
                   Save Target
                 </button>

@@ -5,7 +5,7 @@ import { RevisitTab } from './components/RevisitTab';
 import { LessonsTab } from './components/LessonsTab';
 import { BottomNav, DesktopNavRail, useQuickAddAction } from './components/BottomNav';
 import { NavigationProvider, useNavigation } from './navigation';
-import { SakugaFeedbackProvider, useSakugaFeedback } from './sakugaFeedback';
+import { SakugaFeedbackProvider } from './sakugaFeedback';
 import { useStore } from './store';
 import { ArrowLeft, Plus } from 'lucide-react';
 
@@ -13,7 +13,6 @@ function AppContent() {
   const { tab, setTab, activeSubjectId, closeSubject } = useNavigation();
   const { subjects } = useStore();
   const quickAdd = useQuickAddAction();
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   const activeSubject =
     tab === 'lessons' && activeSubjectId
@@ -54,11 +53,8 @@ function AppContent() {
 
           <button
             type="button"
-            onClick={(e) => {
-              emitButtonBurstVfx(e.currentTarget);
-              quickAdd.trigger();
-            }}
-            className="sakuga-pressable min-h-[36px] px-3 py-1.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
+            onClick={quickAdd.trigger}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] active:scale-[0.97] transition-all text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
           >
             <Plus size={14} strokeWidth={2.5} />
             <span>{quickAdd.label}</span>
@@ -76,11 +72,8 @@ function AppContent() {
                 </h1>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
-                    quickAdd.trigger();
-                  }}
-                  className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                  onClick={quickAdd.trigger}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] active:scale-[0.98] transition-all text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <Plus size={15} strokeWidth={2.4} />
                   <span>{quickAdd.label}</span>
