@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
+import { SakugaSegmentedControl, SakugaSwitch } from './ui/SakugaControls';
 import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
@@ -48,6 +49,8 @@ import {
   Play,
   Volume2,
   VolumeX,
+  SlidersHorizontal,
+  Zap,
 } from 'lucide-react';
 
 interface CalendarTabProps {
@@ -1382,7 +1385,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     updateLessonParts,
     importState,
   } = useStore();
-  const { soundEnabled, toggleSound, triggerCompletionVfx } = useSakugaFeedback();
+  const {
+    soundEnabled,
+    toggleSound,
+    vfxEnabled,
+    toggleVfx,
+    triggerCompletionVfx,
+    emitButtonBurstVfx,
+  } = useSakugaFeedback();
 
   const today = todayStr();
   const [selectedDate, setSelectedDate] = useState<string>(today);
@@ -2852,8 +2862,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
         <button
           type="button"
-          onClick={() => handleMoveCarryOverToToday(carryOverTasks)}
-          className="inline-flex items-center gap-1 text-xs font-sans font-semibold text-[#181715] hover:text-[#57534E] transition-colors cursor-pointer whitespace-nowrap"
+          onClick={(e) => {
+            emitButtonBurstVfx(e.currentTarget);
+            handleMoveCarryOverToToday(carryOverTasks);
+          }}
+          className="sakuga-pressable inline-flex items-center gap-1 text-xs font-sans font-semibold text-[#181715] hover:text-[#57534E] cursor-pointer whitespace-nowrap"
         >
           <span>{carryOverTasks.length > 1 ? 'Move all to Today' : 'Move to Today'}</span>
           <ArrowRight size={13} />
@@ -2915,9 +2928,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <div className="flex items-center gap-1 flex-shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleMoveCarryOverToToday([task])}
+                  onClick={(e) => {
+                    emitButtonBurstVfx(e.currentTarget);
+                    handleMoveCarryOverToToday([task]);
+                  }}
                   title="Move to Today's schedule"
-                  className="min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[11px] font-sans font-semibold text-[#181715] transition-colors cursor-pointer whitespace-nowrap"
+                  className="sakuga-pressable min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[11px] font-sans font-semibold text-[#181715] cursor-pointer whitespace-nowrap"
                 >
                   Move
                 </button>
@@ -2966,39 +2982,26 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
           <div className="flex items-center gap-1.5 flex-shrink-0">
             {/* Segmented View Filter */}
-            <div className="inline-flex bg-[#EDEAE2] p-0.5 sm:p-1 rounded-xl border border-[#E4E0D8]">
-              {[
+            <SakugaSegmentedControl
+              value={filterMode === 'custom' ? '' : filterMode}
+              onChange={(nextId) => {
+                if (nextId === 'today') {
+                  setSelectedDate(today);
+                  setFilterMode('today');
+                } else if (nextId === 'tomorrow') {
+                  setSelectedDate(addDays(today, 1));
+                  setFilterMode('tomorrow');
+                } else if (nextId === 'all') {
+                  setFilterMode('all');
+                }
+              }}
+              options={[
                 { id: 'today', label: 'Today' },
                 { id: 'tomorrow', label: 'Tomorrow' },
                 { id: 'all', label: 'Upcoming' },
-              ].map((chip) => {
-                const isSelected = filterMode === chip.id;
-                return (
-                  <button
-                    key={chip.id}
-                    type="button"
-                    onClick={() => {
-                      if (chip.id === 'today') {
-                        setSelectedDate(today);
-                        setFilterMode('today');
-                      } else if (chip.id === 'tomorrow') {
-                        setSelectedDate(addDays(today, 1));
-                        setFilterMode('tomorrow');
-                      } else {
-                        setFilterMode('all');
-                      }
-                    }}
-                    className={`min-h-[30px] px-2 sm:px-3 py-1 rounded-lg text-[11px] sm:text-xs font-sans font-semibold transition-colors cursor-pointer select-none whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
-                        : 'text-[#78716C] hover:text-[#181715]'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
+              ]}
+              buttonClassName="min-h-[30px] px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-sans font-semibold"
+            />
 
             {/* Desktop Utility Icon Actions */}
             <div className="hidden lg:flex items-center gap-1">
@@ -3038,6 +3041,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 aria-label="Backup & Restore"
               >
                 <Download size={16} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openOverlay('calendar-tools')}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                  isToolsMenuOpen
+                    ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
+                    : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
+                }`}
+                title="Effects & Sound"
+                aria-label="Effects & Sound"
+              >
+                <SlidersHorizontal size={16} />
               </button>
             </div>
 
@@ -3249,8 +3266,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               {!searchQuery.trim() && (
                 <button
                   type="button"
-                  onClick={() => openOverlay('calendar-add-task')}
-                  className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] text-xs font-sans font-bold hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                  onClick={(e) => {
+                    emitButtonBurstVfx(e.currentTarget);
+                    openOverlay('calendar-add-task');
+                  }}
+                  className="sakuga-pressable min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] text-xs font-sans font-bold hover:bg-[#2E2C28] cursor-pointer"
                 >
                   <Plus size={14} strokeWidth={2.4} />
                   <span>Add Task</span>
@@ -3341,7 +3361,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         </div>
       </div>
 
-      {/* Mobile Tools Overflow Bottom Sheet */}
+      {/* Today Tools & Effects Preferences Sheet */}
       {isToolsMenuOpen &&
         typeof document !== 'undefined' &&
         createPortal(
@@ -3359,7 +3379,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     Today Tools
                   </h3>
                   <p className="text-xs font-sans text-[#78716C] m-0 mt-0.5">
-                    Quick utilities for your agenda
+                    Effects, sound &amp; agenda utilities
                   </p>
                 </div>
                 <button
@@ -3376,7 +3396,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <button
                   type="button"
                   onClick={() => openOverlay('calendar-search')}
-                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
                     <Search size={16} />
@@ -3392,7 +3412,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <button
                   type="button"
                   onClick={() => openOverlay('calendar-notes')}
-                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
                     <PenTool size={16} />
@@ -3409,11 +3429,28 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </div>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={toggleSound}
-                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                >
+                <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
+                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+                    <Zap size={16} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-sans font-bold text-sm text-[#181715]">
+                      Sakuga VFX
+                    </div>
+                    <div className="text-xs font-sans text-[#78716C]">
+                      {vfxEnabled
+                        ? 'On · Crescents, dust puffs & spring pops'
+                        : 'Off · Clean reduced visual motion'}
+                    </div>
+                  </div>
+                  <SakugaSwitch
+                    checked={vfxEnabled}
+                    onToggle={toggleVfx}
+                    ariaLabel="Toggle Sakuga VFX"
+                  />
+                </div>
+
+                <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
                   <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
                     {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
                   </div>
@@ -3422,10 +3459,15 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       Completion Chimes
                     </div>
                     <div className="text-xs font-sans text-[#78716C]">
-                      {soundEnabled ? 'On · Plays soft chimes with bursts' : 'Muted · Visual bursts only'}
+                      {soundEnabled ? 'On · Plays soft chimes on completion' : 'Muted · Visual feedback only'}
                     </div>
                   </div>
-                </button>
+                  <SakugaSwitch
+                    checked={soundEnabled}
+                    onToggle={toggleSound}
+                    ariaLabel="Toggle completion chimes"
+                  />
+                </div>
 
                 <button
                   type="button"
@@ -3433,7 +3475,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     handleToggleMonthGrid();
                     closeOverlay();
                   }}
-                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
                     <ChevronDown
@@ -3454,7 +3496,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <button
                   type="button"
                   onClick={() => openOverlay('calendar-backup')}
-                  className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                 >
                   <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
                     <Download size={16} />
@@ -3539,8 +3581,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <div className="flex flex-col gap-2.5">
                   <button
                     type="button"
-                    onClick={handleDownloadBackup}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    onClick={(e) => {
+                      emitButtonBurstVfx(e.currentTarget);
+                      handleDownloadBackup();
+                    }}
+                    className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Download size={16} />
                     <span>Download Backup (.json)</span>
@@ -3632,8 +3677,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
               <button
                 type="button"
-                onClick={closeOverlay}
-                className="mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] transition-colors cursor-pointer"
+                onClick={(e) => {
+                  emitButtonBurstVfx(e.currentTarget);
+                  closeOverlay();
+                }}
+                className="sakuga-pressable mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] cursor-pointer"
               >
                 Done
               </button>
@@ -3668,40 +3716,26 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </button>
               </div>
 
-              <div className="flex bg-[#EDEAE2] p-1 rounded-xl border border-[#E4E0D8] mb-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddMode('task');
+              <SakugaSegmentedControl
+                value={addMode}
+                onChange={(nextMode) => {
+                  setAddMode(nextMode);
+                  if (nextMode === 'task') {
                     cancelPendingVideoLookup();
-                  }}
-                  className={`flex-1 min-h-[34px] py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                    addMode === 'task'
-                      ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
-                      : 'text-[#78716C] hover:text-[#181715]'
-                  }`}
-                >
-                  General Task
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddMode('subject');
-                    if (newLessonId && newPartId) {
-                      const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
-                      const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
-                      resolveVideoDurationForPart(newLessonId, partObj, 'add');
-                    }
-                  }}
-                  className={`flex-1 min-h-[34px] py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                    addMode === 'subject'
-                      ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
-                      : 'text-[#78716C] hover:text-[#181715]'
-                  }`}
-                >
-                  Subject Log
-                </button>
-              </div>
+                  } else if (newLessonId && newPartId) {
+                    const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
+                    const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
+                    resolveVideoDurationForPart(newLessonId, partObj, 'add');
+                  }
+                }}
+                options={[
+                  { id: 'task', label: 'General Task' },
+                  { id: 'subject', label: 'Subject Log' },
+                ]}
+                fullWidth
+                className="mb-4"
+                buttonClassName="min-h-[34px] py-1.5 text-xs font-bold"
+              />
 
               <form onSubmit={handleCreateTask} className="space-y-3.5">
                 {addMode === 'task' ? (
@@ -4107,6 +4141,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <div className="pt-2">
                   <button
                     type="submit"
+                    onClick={(e) => emitButtonBurstVfx(e.currentTarget)}
                     disabled={
                       addMode === 'task'
                         ? getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
@@ -4117,7 +4152,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           lessons.filter((l) => l.subjectId === newSubjId).length === 0 ||
                           (lessons.find((l) => l.id === newLessonId)?.parts || []).length === 0
                     }
-                    className="w-full min-h-[44px] py-2.5 font-sans font-bold text-sm rounded-xl transition-colors cursor-pointer bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed"
+                    className="sakuga-pressable w-full min-h-[44px] py-2.5 font-sans font-bold text-sm rounded-xl cursor-pointer bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed"
                   >
                     Add Task
                   </button>
@@ -4690,8 +4725,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </button>
                   <button
                     type="submit"
+                    onClick={(e) => emitButtonBurstVfx(e.currentTarget)}
                     disabled={getDurationMinutesFromRange(editStartTime, editEndTime) === null}
-                    className="min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed cursor-pointer"
                   >
                     Save Changes
                   </button>
