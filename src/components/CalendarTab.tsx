@@ -437,6 +437,7 @@ interface TimelineTaskCardProps {
   heightPx: number;
   isDragging?: boolean;
   isSwapTarget?: boolean;
+  isSnapTarget?: boolean;
   previewShiftPx?: number;
   onToggle: (task: AgendaTask) => void;
   onOpenMenu: (task: AgendaTask) => void;
@@ -449,6 +450,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   heightPx,
   isDragging = false,
   isSwapTarget = false,
+  isSnapTarget = false,
   previewShiftPx = 0,
   onToggle,
   onOpenMenu,
@@ -464,18 +466,23 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         backgroundColor: '#FAF8F4',
         backgroundImage:
           'repeating-linear-gradient(-45deg, #F6F4EF, #F6F4EF 6px, #EDE9DF 6px, #EDE9DF 12px)',
-        borderColor: '#E4E0D8',
+        borderColor: isSnapTarget ? task.softPalette.accent : '#E4E0D8',
         boxShadow: isDragging
           ? '0 14px 28px -8px rgba(24,23,21,0.16), 0 4px 10px -2px rgba(24,23,21,0.08)'
+          : isSnapTarget
+          ? `0 0 0 1px ${task.softPalette.accent}40`
           : 'none',
       }
     : {
         backgroundColor: task.softPalette.bg,
         backgroundImage: `linear-gradient(135deg, ${task.softPalette.bg} 0%, #FFFDF9 140%)`,
-        borderColor: isDragging || isSwapTarget ? task.softPalette.accent : task.softPalette.border,
+        borderColor:
+          isDragging || isSwapTarget || isSnapTarget
+            ? task.softPalette.accent
+            : task.softPalette.border,
         boxShadow: isDragging
           ? '0 14px 28px -8px rgba(24,23,21,0.16), 0 4px 10px -2px rgba(24,23,21,0.08)'
-          : isSwapTarget
+          : isSwapTarget || isSnapTarget
           ? `0 0 0 1px ${task.softPalette.accent}40, inset 0 1px 0 rgba(255,255,255,0.75)`
           : 'inset 0 1px 0 rgba(255,255,255,0.75), 0 1px 2px rgba(24,23,21,0.03)',
       };
@@ -508,7 +515,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           : previewShiftPx !== 0
           ? `translateY(${previewShiftPx}px)`
           : undefined,
-        zIndex: isDragging ? 40 : isSwapTarget ? 20 : 10,
+        zIndex: isDragging ? 40 : isSwapTarget || isSnapTarget ? 20 : 10,
         transition: isDragging
           ? 'box-shadow 150ms ease, border-color 150ms ease'
           : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), top 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease',
@@ -677,6 +684,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   const GAP_PX = 4;
   const TOP_PAD = 12;
   const MIN_HOUR_LABEL_GAP_PX = 28;
+  const SNAP_THRESHOLD_PX = 12;
 
   const getTargetTaskHeightPx = (durationMinutes: number): number => {
     const safeDuration = Math.max(1, durationMinutes);
@@ -701,6 +709,8 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     currentTopPx: number;
     targetMinutes: number;
     swapTaskId: string | null;
+    snapTaskId: string | null;
+    snapGuideTopPx: number | null;
   } | null>(null);
 
   const layout = useMemo(() => {
@@ -906,7 +916,15 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     const rect = containerEl.getBoundingClientRect();
     const pointerOffsetY = e.clientY - rect.top - placedItem.topPx;
     const minTop = TOP_PAD;
-    const maxTop = Math.max(TOP_PAD, layout.totalHeightPx - placedItem.heightPx - TOP_PAD);
+    const lastPlacedBottomPx = layout.placed.reduce(
+      (max, p) => Math.max(max, p.topPx + p.heightPx),
+      TOP_PAD
+    );
+    const maxTop = Math.max(
+      TOP_PAD,
+      layout.totalHeightPx - placedItem.heightPx - TOP_PAD,
+      lastPlacedBottomPx + GAP_PX + SNAP_THRESHOLD_PX
+    );
     const minMinutes = Math.max(0, layout.startHour * 60);
     const maxMinutes = Math.min(23 * 60 + 45, layout.endHour * 60 - 15);
 
@@ -918,6 +936,8 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
       currentTopPx: placedItem.topPx,
       targetMinutes: initialMinutes,
       swapTaskId: null,
+      snapTaskId: null,
+      snapGuideTopPx: null,
     });
 
     let latestState = {
@@ -935,19 +955,60 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
       }
 
       const dragCenterY = clampedTop + placedItem.heightPx / 2;
-      const hoveredItem = layout.placed.find(
-        (p) =>
-          p.task.id !== task.id &&
-          dragCenterY >= p.topPx &&
-          dragCenterY <= p.topPx + p.heightPx
-      );
+
+      // 1. Interior swap candidate (middle band of another card)
+      const hoveredSwapItem = layout.placed.find((p) => {
+        if (p.task.id === task.id || p.task.startMinutes === null) return false;
+        const swapInset = Math.min(24, Math.max(8, p.heightPx * 0.24));
+        return dragCenterY >= p.topPx + swapInset && dragCenterY <= p.topPx + p.heightPx - swapInset;
+      });
+
+      // 2. Tight magnetic snap candidate near another card's bottom edge
+      let closestSnap: {
+        item: (typeof layout.placed)[number];
+        dist: number;
+        anchorTopPx: number;
+        guideTopPx: number;
+        endMinutes: number;
+      } | null = null;
+
+      for (const p of layout.placed) {
+        if (p.task.id === task.id || p.task.startMinutes === null) continue;
+        const anchorTopPx = p.topPx + p.heightPx + GAP_PX;
+        const dist = Math.abs(clampedTop - anchorTopPx);
+        if (dist <= SNAP_THRESHOLD_PX && (!closestSnap || dist < closestSnap.dist)) {
+          closestSnap = {
+            item: p,
+            dist,
+            anchorTopPx,
+            guideTopPx: p.topPx + p.heightPx + GAP_PX / 2,
+            endMinutes: Math.min(23 * 60 + 59, p.task.startMinutes + p.task.durationMinutes),
+          };
+        }
+      }
+
+      const isDeadCenterOnSwap =
+        Boolean(hoveredSwapItem) &&
+        Math.abs(dragCenterY - (hoveredSwapItem!.topPx + hoveredSwapItem!.heightPx / 2)) <= 10;
+
+      const shouldMagneticSnap =
+        Boolean(closestSnap) &&
+        (!hoveredSwapItem || (closestSnap!.dist <= 8 && !isDeadCenterOnSwap));
 
       let targetMinutes: number;
       let swapTaskId: string | null = null;
+      let snapTaskId: string | null = null;
+      let snapGuideTopPx: number | null = null;
+      let displayTopPx = clampedTop;
 
-      if (hoveredItem && hoveredItem.task.startMinutes !== null) {
-        targetMinutes = hoveredItem.task.startMinutes;
-        swapTaskId = hoveredItem.task.id;
+      if (shouldMagneticSnap && closestSnap) {
+        targetMinutes = closestSnap.endMinutes;
+        snapTaskId = closestSnap.item.task.id;
+        snapGuideTopPx = closestSnap.guideTopPx;
+        displayTopPx = closestSnap.anchorTopPx;
+      } else if (hoveredSwapItem && hoveredSwapItem.task.startMinutes !== null) {
+        targetMinutes = hoveredSwapItem.task.startMinutes;
+        swapTaskId = hoveredSwapItem.task.id;
       } else {
         const rawMin = layout.yToMinute(clampedTop - 2);
         const snapped = Math.round(rawMin / 15) * 15;
@@ -964,9 +1025,11 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         taskId: task.id,
         originTopPx: placedItem.topPx,
         originHeightPx: placedItem.heightPx,
-        currentTopPx: clampedTop,
+        currentTopPx: displayTopPx,
         targetMinutes,
         swapTaskId,
+        snapTaskId,
+        snapGuideTopPx,
       });
     };
 
@@ -1046,7 +1109,9 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   const liveTopPx = layout.minuteToY(nowMinutes);
   const liveClock = formatClockTime12h(nowMinutes).clock;
 
-  const dragPreviewTopPx = dragState ? layout.minuteToY(dragState.targetMinutes) : 0;
+  const dragPreviewTopPx = dragState
+    ? dragState.snapGuideTopPx ?? layout.minuteToY(dragState.targetMinutes)
+    : 0;
   const dragPreviewClock = dragState ? formatClockTime12h(dragState.targetMinutes) : null;
   const draggedTaskObj = dragState
     ? layout.placed.find((p) => p.task.id === dragState.taskId)?.task
@@ -1171,8 +1236,13 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
                 style={{ backgroundColor: draggedTaskObj?.softPalette.accent || '#181715' }}
               />
               <span
-                className="flex-1 h-[1.5px]"
-                style={{ backgroundColor: draggedTaskObj?.softPalette.accent || '#181715' }}
+                className={dragState.snapTaskId ? 'flex-1 h-[2px]' : 'flex-1 h-[1.5px]'}
+                style={{
+                  backgroundColor: draggedTaskObj?.softPalette.accent || '#181715',
+                  boxShadow: dragState.snapTaskId
+                    ? `0 0 8px ${(draggedTaskObj?.softPalette.accent || '#181715')}55`
+                    : undefined,
+                }}
               />
             </div>
           </>
@@ -1183,6 +1253,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
           {layout.placed.map((item) => {
             const isDragging = dragState?.taskId === item.task.id;
             const isSwapTarget = dragState?.swapTaskId === item.task.id;
+            const isSnapTarget = dragState?.snapTaskId === item.task.id;
             const previewShiftPx = isSwapTarget && dragState
               ? dragState.originTopPx > item.topPx
                 ? Math.min(18, Math.max(8, (dragState.originTopPx - item.topPx) * 0.22))
@@ -1197,6 +1268,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
                 heightPx={item.heightPx}
                 isDragging={isDragging}
                 isSwapTarget={isSwapTarget}
+                isSnapTarget={isSnapTarget}
                 previewShiftPx={previewShiftPx}
                 onToggle={onToggle}
                 onOpenMenu={handleCardOpenMenu}
