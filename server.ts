@@ -96,6 +96,20 @@ function parseIso8601DurationSeconds(iso: string): number | null {
   return Number.isFinite(total) && total > 0 ? total : null;
 }
 
+function parseColonDurationSeconds(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,3}(?::\d{2}){1,2}$/.test(trimmed)) return null;
+  const parts = trimmed.split(':').map(Number);
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  let total = 0;
+  if (parts.length === 2) {
+    total = parts[0] * 60 + parts[1];
+  } else if (parts.length === 3) {
+    total = parts[0] * 3600 + parts[1] * 60 + parts[2];
+  }
+  return total > 0 && total < 604800 ? total : null;
+}
+
 function extractDurationFromWatchHtml(html: string): {
   durationSeconds: number | null;
   isLive: boolean;
@@ -141,10 +155,114 @@ function extractDurationFromWatchHtml(html: string): {
   return { durationSeconds: null, isLive: false };
 }
 
+function extractDurationFromSearchHtml(
+  html: string,
+  targetVideoId: string
+): { durationSeconds: number | null; isLive: boolean } {
+  const marker = 'var ytInitialData = ';
+  const startIdx = html.indexOf(marker);
+  if (startIdx < 0) return { durationSeconds: null, isLive: false };
+  const endIdx = html.indexOf(';</script>', startIdx);
+  if (endIdx < 0) return { durationSeconds: null, isLive: false };
+
+  let data: unknown;
+  try {
+    data = JSON.parse(html.slice(startIdx + marker.length, endIdx));
+  } catch {
+    return { durationSeconds: null, isLive: false };
+  }
+
+  let resolved: { durationSeconds: number | null; isLive: boolean } | null = null;
+
+  const walk = (node: unknown) => {
+    if (!node || typeof node !== 'object' || resolved) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+
+    const rec = node as Record<string, unknown>;
+    if (rec.videoId === targetVideoId) {
+      const overlays = Array.isArray(rec.thumbnailOverlays) ? rec.thumbnailOverlays : [];
+      for (const overlay of overlays) {
+        const statusRenderer = (overlay as Record<string, unknown>)?.thumbnailOverlayTimeStatusRenderer as
+          | Record<string, unknown>
+          | undefined;
+        if (statusRenderer) {
+          if (statusRenderer.style === 'LIVE') {
+            resolved = { durationSeconds: null, isLive: true };
+            return;
+          }
+          const overlayText = (statusRenderer.text as Record<string, unknown> | undefined)?.simpleText;
+          if (typeof overlayText === 'string') {
+            const secs = parseColonDurationSeconds(overlayText);
+            if (secs !== null) {
+              resolved = { durationSeconds: secs, isLive: false };
+              return;
+            }
+          }
+        }
+      }
+
+      const lengthSimple = (rec.lengthText as Record<string, unknown> | undefined)?.simpleText;
+      if (typeof lengthSimple === 'string') {
+        const secs = parseColonDurationSeconds(lengthSimple);
+        if (secs !== null) {
+          resolved = { durationSeconds: secs, isLive: false };
+          return;
+        }
+      }
+    }
+
+    for (const val of Object.values(rec)) {
+      walk(val);
+    }
+  };
+
+  walk(data);
+  return resolved || { durationSeconds: null, isLive: false };
+}
+
 async function fetchYouTubeDurationMetadata(videoId: string): Promise<{
   durationSeconds: number | null;
   isLive: boolean;
 }> {
+  // Optional fast path when a server-side YOUTUBE_API_KEY is configured
+  const ytApiKey = process.env.YOUTUBE_API_KEY?.trim();
+  if (ytApiKey) {
+    try {
+      const apiRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=contentDetails,snippet&id=${encodeURIComponent(
+          videoId
+        )}&key=${encodeURIComponent(ytApiKey)}`,
+        { signal: AbortSignal.timeout(5000) }
+      );
+      if (apiRes.ok) {
+        const json = (await apiRes.json()) as {
+          items?: Array<{
+            contentDetails?: { duration?: string };
+            snippet?: { liveBroadcastContent?: string };
+          }>;
+        };
+        const item = json.items?.[0];
+        if (item) {
+          if (item.snippet?.liveBroadcastContent === 'live') {
+            return { durationSeconds: null, isLive: true };
+          }
+          const iso = item.contentDetails?.duration;
+          if (iso) {
+            const secs = parseIso8601DurationSeconds(iso);
+            if (secs !== null && secs > 0 && secs < 604800) {
+              return { durationSeconds: secs, isLive: false };
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall through to public metadata lookup
+    }
+  }
+
   // Primary: canonical YouTube watch page (strictly constructed from validated 11-char videoId)
   const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&hl=en`;
   try {
@@ -167,10 +285,37 @@ async function fetchYouTubeDurationMetadata(videoId: string): Promise<{
       }
     }
   } catch {
-    // Fall through to player endpoint
+    // Fall through to search/player fallbacks
   }
 
-  // Secondary fallback: YouTube player metadata endpoint
+  // Secondary fallback: YouTube search index (resilient when watch pages ask for sign-in on cloud IPs)
+  for (const searchQuery of [videoId, `"${videoId}"`]) {
+    try {
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(searchQuery)}&hl=en`;
+      const searchRes = await fetch(searchUrl, {
+        method: 'GET',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'SOCS=CAI; CONSENT=YES+cb.20210328-17-p0.en+FX+667',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (searchRes.ok) {
+        const searchHtml = await searchRes.text();
+        const parsed = extractDurationFromSearchHtml(searchHtml, videoId);
+        if (parsed.isLive || parsed.durationSeconds !== null) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Try next query or player endpoint
+    }
+  }
+
+  // Tertiary fallback: YouTube player metadata endpoint
   try {
     const playerRes = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
       method: 'POST',

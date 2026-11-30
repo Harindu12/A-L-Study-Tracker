@@ -14,7 +14,7 @@ import {
   formatMinutesAsDuration,
   calculateStudyStreak,
 } from '../utils/duration';
-import { isYouTubeUrl } from '../utils/youtube';
+import { isYouTubeUrl, fetchYouTubeVideoDuration } from '../utils/youtube';
 import {
   Plus,
   Check,
@@ -1381,19 +1381,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     videoFetchAbortRef.current = controller;
     setVideoLookupState({ status: 'loading', partId: part.id });
 
-    const queryUrl = `/api/video-duration?url=${encodeURIComponent(part.videoLink.trim())}${
-      options?.forceRefresh ? '&refresh=1' : ''
-    }`;
-
-    fetch(queryUrl, {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
+    fetchYouTubeVideoDuration(part.videoLink.trim(), {
+      forceRefresh: options?.forceRefresh,
       signal: controller.signal,
     })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('Video lookup failed');
-        return res.json();
-      })
       .then((data) => {
         if (videoFetchSeqRef.current !== seq) return;
         if (!data?.supported) {
