@@ -9,6 +9,7 @@ export interface LessonPart {
   name: string;
   title?: string;
   videoLink?: string;
+  videoDurationMinutes?: number;
   watched: boolean;
   pastPaper?: boolean;
 }

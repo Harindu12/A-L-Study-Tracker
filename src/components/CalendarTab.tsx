@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
-import { DailyEntry, DailySubjectLog, HourBlock } from '../types';
+import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
   SoftColorPalette,
@@ -14,6 +14,7 @@ import {
   formatMinutesAsDuration,
   calculateStudyStreak,
 } from '../utils/duration';
+import { isYouTubeUrl } from '../utils/youtube';
 import {
   Plus,
   Check,
@@ -33,6 +34,7 @@ import {
   MoreHorizontal,
   ArrowRight,
   RotateCcw,
+  Loader2,
   Clock,
   Coffee,
   Download,
@@ -1279,6 +1281,160 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [editPartId, setEditPartId] = useState('');
   const [editSubjStudied, setEditSubjStudied] = useState(false);
 
+  // Automatic YouTube video duration lookup state (Add / Edit Subject Log)
+  type VideoLookupState =
+    | { status: 'idle' }
+    | { status: 'loading'; partId: string }
+    | { status: 'ready'; partId: string; minutes: number; cached: boolean }
+    | { status: 'live'; partId: string }
+    | { status: 'unavailable'; partId: string }
+    | { status: 'non-youtube'; partId: string };
+
+  const [videoLookupState, setVideoLookupState] = useState<VideoLookupState>({ status: 'idle' });
+  const videoFetchAbortRef = useRef<AbortController | null>(null);
+  const videoFetchSeqRef = useRef(0);
+  const manualEndOverrideRef = useRef(false);
+  const lessonsRef = useRef(lessons);
+  lessonsRef.current = lessons;
+  const newTaskStartTimeRef = useRef(newTaskStartTime);
+  newTaskStartTimeRef.current = newTaskStartTime;
+  const editStartTimeRef = useRef(editStartTime);
+  editStartTimeRef.current = editStartTime;
+
+  const cancelPendingVideoLookup = () => {
+    videoFetchSeqRef.current += 1;
+    if (videoFetchAbortRef.current) {
+      videoFetchAbortRef.current.abort();
+      videoFetchAbortRef.current = null;
+    }
+    setVideoLookupState({ status: 'idle' });
+  };
+
+  const resolveVideoDurationForPart = (
+    lessonId: string,
+    part: LessonPart | undefined,
+    mode: 'add' | 'edit',
+    options?: { forceRefresh?: boolean; startTimeOverride?: string; fallbackToDefaultEnd?: boolean }
+  ) => {
+    videoFetchSeqRef.current += 1;
+    const seq = videoFetchSeqRef.current;
+    if (videoFetchAbortRef.current) {
+      videoFetchAbortRef.current.abort();
+      videoFetchAbortRef.current = null;
+    }
+
+    if (!options?.forceRefresh) {
+      manualEndOverrideRef.current = false;
+    }
+
+    if (!part || !part.videoLink || !part.videoLink.trim()) {
+      setVideoLookupState({ status: 'idle' });
+      if (options?.fallbackToDefaultEnd) {
+        const startBase =
+          options?.startTimeOverride ||
+          (mode === 'add' ? newTaskStartTimeRef.current : editStartTimeRef.current);
+        const defaultEnd = shiftHHMM(startBase, 45);
+        if (mode === 'add') setNewSubjEndTime(defaultEnd);
+        else setEditEndTime(defaultEnd);
+      }
+      return;
+    }
+
+    const applyMinutes = (mins: number) => {
+      if (manualEndOverrideRef.current && !options?.forceRefresh) return;
+      const startBase =
+        options?.startTimeOverride ||
+        (mode === 'add' ? newTaskStartTimeRef.current : editStartTimeRef.current);
+      const nextEnd = shiftHHMM(startBase, mins);
+      if (mode === 'add') {
+        setNewSubjEndTime(nextEnd);
+      } else {
+        setEditEndTime(nextEnd);
+      }
+    };
+
+    if (!options?.forceRefresh && part.videoDurationMinutes && part.videoDurationMinutes > 0) {
+      applyMinutes(part.videoDurationMinutes);
+      setVideoLookupState({
+        status: 'ready',
+        partId: part.id,
+        minutes: part.videoDurationMinutes,
+        cached: true,
+      });
+      return;
+    }
+
+    if (!isYouTubeUrl(part.videoLink)) {
+      setVideoLookupState({ status: 'non-youtube', partId: part.id });
+      if (options?.fallbackToDefaultEnd) {
+        const startBase =
+          options?.startTimeOverride ||
+          (mode === 'add' ? newTaskStartTimeRef.current : editStartTimeRef.current);
+        const defaultEnd = shiftHHMM(startBase, 45);
+        if (mode === 'add') setNewSubjEndTime(defaultEnd);
+        else setEditEndTime(defaultEnd);
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    videoFetchAbortRef.current = controller;
+    setVideoLookupState({ status: 'loading', partId: part.id });
+
+    const queryUrl = `/api/video-duration?url=${encodeURIComponent(part.videoLink.trim())}${
+      options?.forceRefresh ? '&refresh=1' : ''
+    }`;
+
+    fetch(queryUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) throw new Error('Video lookup failed');
+        return res.json();
+      })
+      .then((data) => {
+        if (videoFetchSeqRef.current !== seq) return;
+        if (!data?.supported) {
+          setVideoLookupState({ status: 'non-youtube', partId: part.id });
+          return;
+        }
+        if (data.isLive) {
+          setVideoLookupState({ status: 'live', partId: part.id });
+          return;
+        }
+        const mins =
+          typeof data.durationMinutes === 'number' && data.durationMinutes > 0
+            ? Math.round(data.durationMinutes)
+            : null;
+        if (!mins) {
+          setVideoLookupState({ status: 'unavailable', partId: part.id });
+          return;
+        }
+
+        applyMinutes(mins);
+        setVideoLookupState({
+          status: 'ready',
+          partId: part.id,
+          minutes: mins,
+          cached: false,
+        });
+
+        const targetLesson = lessonsRef.current.find((l) => l.id === lessonId);
+        if (targetLesson && targetLesson.parts) {
+          const updatedParts = targetLesson.parts.map((p) =>
+            p.id === part.id ? { ...p, videoDurationMinutes: mins } : p
+          );
+          updateLessonParts(lessonId, updatedParts);
+        }
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError' || videoFetchSeqRef.current !== seq) return;
+        setVideoLookupState({ status: 'unavailable', partId: part.id });
+      });
+  };
+
   const activeTargetDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
   const currentTargetEntry: DailyEntry = dailyEntries[activeTargetDate] || {
     date: activeTargetDate,
@@ -1295,8 +1451,27 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       setNewTaskStartTime(defaultStart);
       setNewTaskEndTime(shiftHHMM(defaultStart, newTaskCategory === 'Break' ? 15 : 50));
       setNewSubjEndTime(shiftHHMM(defaultStart, 45));
+      manualEndOverrideRef.current = false;
+
+      if (addMode === 'subject' && newLessonId && newPartId) {
+        const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
+        const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
+        resolveVideoDurationForPart(newLessonId, partObj, 'add', {
+          startTimeOverride: defaultStart,
+        });
+      } else {
+        cancelPendingVideoLookup();
+      }
+    } else if (!isEditModalOpen) {
+      cancelPendingVideoLookup();
     }
   }, [isAddModalOpen, activeTargetDate, today]);
+
+  useEffect(() => {
+    if (!isAddModalOpen && !isEditModalOpen) {
+      cancelPendingVideoLookup();
+    }
+  }, [isAddModalOpen, isEditModalOpen]);
 
   const updateEntryForDate = (targetDate: string, updates: Partial<DailyEntry>) => {
     const baseEntry = dailyEntries[targetDate] || {
@@ -1320,6 +1495,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const handleOpenEditModal = () => {
     if (!actionTask) return;
     setIsActionMenuOpen(false);
+    cancelPendingVideoLookup();
+    manualEndOverrideRef.current = false;
 
     const startVal = actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today);
 
@@ -2814,7 +2991,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <div className="flex bg-[#EDEAE2] p-1 rounded-xl border border-[#E4E0D8] mb-4">
                 <button
                   type="button"
-                  onClick={() => setAddMode('task')}
+                  onClick={() => {
+                    setAddMode('task');
+                    cancelPendingVideoLookup();
+                  }}
                   className={`flex-1 min-h-[34px] py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                     addMode === 'task'
                       ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
@@ -2825,7 +3005,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAddMode('subject')}
+                  onClick={() => {
+                    setAddMode('subject');
+                    if (newLessonId && newPartId) {
+                      const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
+                      const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
+                      resolveVideoDurationForPart(newLessonId, partObj, 'add');
+                    }
+                  }}
                   className={`flex-1 min-h-[34px] py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
                     addMode === 'subject'
                       ? 'bg-[#FFFDF9] text-[#181715] shadow-[0_1px_2px_rgba(24,23,21,0.06)]'
@@ -2982,6 +3169,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           setNewSubjId(sId);
                           setNewLessonId('');
                           setNewPartId('');
+                          cancelPendingVideoLookup();
+                          setNewSubjEndTime(shiftHHMM(newTaskStartTime, 45));
                         }}
                         className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                       >
@@ -3040,12 +3229,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                   const chosen = lessons.find((l) => l.id === lId);
                                   const parts = chosen?.parts || [];
                                   const firstUnwatched = parts.find((p) => !p.watched);
-                                  const initialPartId = firstUnwatched ? firstUnwatched.id : parts[0]?.id || '';
+                                  const initialPart = firstUnwatched || parts[0];
+                                  const initialPartId = initialPart ? initialPart.id : '';
                                   setNewPartId(initialPartId);
-                                  if (initialPartId) {
-                                    const pObj = parts.find((p) => p.id === initialPartId);
-                                    setNewSubjStudied(pObj ? !!pObj.watched : false);
-                                  }
+                                  setNewSubjStudied(initialPart ? !!initialPart.watched : false);
+                                  resolveVideoDurationForPart(lId, initialPart, 'add', {
+                                    fallbackToDefaultEnd: true,
+                                  });
                                 }}
                                 className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                               >
@@ -3086,6 +3276,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                 }
 
                                 const unwatchedCount = lessonParts.filter((p) => !p.watched).length;
+                                const selectedPartObj = lessonParts.find((p) => p.id === newPartId);
+                                const showLookupStatus =
+                                  Boolean(selectedPartObj?.videoLink) &&
+                                  videoLookupState.status !== 'idle' &&
+                                  videoLookupState.partId === selectedPartObj?.id;
 
                                 return (
                                   <div>
@@ -3107,6 +3302,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         if (pObj) {
                                           setNewSubjStudied(pObj.watched);
                                         }
+                                        resolveVideoDurationForPart(newLessonId, pObj, 'add', {
+                                          fallbackToDefaultEnd: true,
+                                        });
                                       }}
                                       className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                                     >
@@ -3117,6 +3315,46 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         </option>
                                       ))}
                                     </select>
+
+                                    {showLookupStatus && selectedPartObj && (
+                                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-sans text-[#57534E] min-h-[24px]">
+                                        {videoLookupState.status === 'loading' ? (
+                                          <span className="inline-flex items-center gap-1.5 text-[#57534E]">
+                                            <Loader2 size={12} className="animate-spin text-[#181715]" />
+                                            <span>Checking YouTube video length...</span>
+                                          </span>
+                                        ) : videoLookupState.status === 'ready' ? (
+                                          <span className="text-[#2B634B] font-medium tabular-nums">
+                                            YouTube length · {formatMinutesAsDuration(videoLookupState.minutes)}
+                                          </span>
+                                        ) : videoLookupState.status === 'live' ? (
+                                          <span>Live stream · set End Time manually</span>
+                                        ) : videoLookupState.status === 'non-youtube' ? (
+                                          <span>Non-YouTube link · set End Time manually</span>
+                                        ) : (
+                                          <span>YouTube length unavailable · set End Time manually</span>
+                                        )}
+
+                                        {videoLookupState.status !== 'loading' &&
+                                          videoLookupState.status !== 'non-youtube' && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                resolveVideoDurationForPart(
+                                                  newLessonId,
+                                                  selectedPartObj,
+                                                  'add',
+                                                  { forceRefresh: true }
+                                                )
+                                              }
+                                              className="inline-flex items-center gap-1 min-h-[32px] px-2 -mr-1 rounded-lg text-[11px] font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+                                            >
+                                              <RotateCcw size={11} />
+                                              <span>Refresh</span>
+                                            </button>
+                                          )}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })()}
@@ -3158,7 +3396,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                             type="time"
                             required
                             value={newSubjEndTime}
-                            onChange={(e) => setNewSubjEndTime(e.target.value)}
+                            onChange={(e) => {
+                              manualEndOverrideRef.current = true;
+                              setNewSubjEndTime(e.target.value);
+                            }}
                             className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                           />
                         </div>
@@ -3413,6 +3654,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           const parts = firstL?.parts || [];
                           const firstP = parts.find((p) => !p.watched) || parts[0];
                           setEditPartId(firstP ? firstP.id : '');
+                          if (firstL) {
+                            resolveVideoDurationForPart(firstL.id, firstP, 'edit');
+                          } else {
+                            cancelPendingVideoLookup();
+                          }
                         }}
                         className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                       >
@@ -3455,6 +3701,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                   const parts = chosen?.parts || [];
                                   const firstP = parts.find((p) => !p.watched) || parts[0];
                                   setEditPartId(firstP ? firstP.id : '');
+                                  resolveVideoDurationForPart(lId, firstP, 'edit');
                                 }}
                                 className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                               >
@@ -3476,6 +3723,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                     </div>
                                   );
                                 }
+                                const selectedEditPartObj = lessonParts.find((p) => p.id === editPartId);
+                                const showEditLookupStatus =
+                                  Boolean(selectedEditPartObj?.videoLink) &&
+                                  videoLookupState.status !== 'idle' &&
+                                  videoLookupState.partId === selectedEditPartObj?.id;
+
                                 return (
                                   <div>
                                     <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
@@ -3491,6 +3744,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         if (pObj) {
                                           setEditSubjStudied(pObj.watched);
                                         }
+                                        resolveVideoDurationForPart(editLessonId, pObj, 'edit');
                                       }}
                                       className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                                     >
@@ -3501,6 +3755,46 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                         </option>
                                       ))}
                                     </select>
+
+                                    {showEditLookupStatus && selectedEditPartObj && (
+                                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-sans text-[#57534E] min-h-[24px]">
+                                        {videoLookupState.status === 'loading' ? (
+                                          <span className="inline-flex items-center gap-1.5 text-[#57534E]">
+                                            <Loader2 size={12} className="animate-spin text-[#181715]" />
+                                            <span>Checking YouTube video length...</span>
+                                          </span>
+                                        ) : videoLookupState.status === 'ready' ? (
+                                          <span className="text-[#2B634B] font-medium tabular-nums">
+                                            YouTube length · {formatMinutesAsDuration(videoLookupState.minutes)}
+                                          </span>
+                                        ) : videoLookupState.status === 'live' ? (
+                                          <span>Live stream · set End Time manually</span>
+                                        ) : videoLookupState.status === 'non-youtube' ? (
+                                          <span>Non-YouTube link · set End Time manually</span>
+                                        ) : (
+                                          <span>YouTube length unavailable · set End Time manually</span>
+                                        )}
+
+                                        {videoLookupState.status !== 'loading' &&
+                                          videoLookupState.status !== 'non-youtube' && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                resolveVideoDurationForPart(
+                                                  editLessonId,
+                                                  selectedEditPartObj,
+                                                  'edit',
+                                                  { forceRefresh: true }
+                                                )
+                                              }
+                                              className="inline-flex items-center gap-1 min-h-[32px] px-2 -mr-1 rounded-lg text-[11px] font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
+                                            >
+                                              <RotateCcw size={11} />
+                                              <span>Refresh</span>
+                                            </button>
+                                          )}
+                                      </div>
+                                    )}
                                   </div>
                                 );
                               })()}
@@ -3537,7 +3831,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                             type="time"
                             required
                             value={editEndTime}
-                            onChange={(e) => setEditEndTime(e.target.value)}
+                            onChange={(e) => {
+                              manualEndOverrideRef.current = true;
+                              setEditEndTime(e.target.value);
+                            }}
                             className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                           />
                         </div>

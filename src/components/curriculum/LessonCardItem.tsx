@@ -456,13 +456,16 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     const trimmedName = partFormName.trim() || activePart.name;
     const trimmedTitle = partFormTitle.trim();
     const trimmedLink = partFormLink.trim();
+    const nextVideoLink = isValidHttpUrl(trimmedLink) ? trimmedLink : trimmedLink ? trimmedLink : undefined;
     const updated = parts.map((p) => {
       if (p.id !== activePart.id) return p;
+      const linkChanged = (p.videoLink || '') !== (nextVideoLink || '');
       return {
         ...p,
         name: trimmedName,
         title: trimmedTitle || undefined,
-        videoLink: isValidHttpUrl(trimmedLink) ? trimmedLink : trimmedLink ? trimmedLink : undefined,
+        videoLink: nextVideoLink,
+        ...(linkChanged ? { videoDurationMinutes: undefined } : {}),
       };
     });
     updateLessonParts(lesson.id, updated);

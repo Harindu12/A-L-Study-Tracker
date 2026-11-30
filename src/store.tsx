@@ -111,6 +111,11 @@ const cleanState = (raw: any): AppState => {
           name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Part',
           ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title } : {}),
           ...(typeof p.videoLink === 'string' && p.videoLink.trim() ? { videoLink: p.videoLink } : {}),
+          ...(typeof p.videoDurationMinutes === 'number' &&
+          Number.isFinite(p.videoDurationMinutes) &&
+          p.videoDurationMinutes > 0
+            ? { videoDurationMinutes: Math.round(p.videoDurationMinutes) }
+            : {}),
           watched: !!p.watched,
           pastPaper: !!p.pastPaper,
         })),
