@@ -33,7 +33,7 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
       const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
         'button[type="submit"]'
       ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn);
+      emitButtonBurstVfx(submitBtn, { major: true });
       onSave(date);
     }
   };

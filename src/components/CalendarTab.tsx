@@ -789,6 +789,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     return Math.min(MAX_CARD_HEIGHT, base60Px + taperedExtra);
   };
 
+  const { emitDragTrailVfx, emitDragReleaseVfx } = useSakugaFeedback();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef<boolean>(false);
 
@@ -1033,8 +1034,12 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     let latestState = {
       targetMinutes: initialMinutes,
       swapTaskId: null as string | null,
+      snapTaskId: null as string | null,
+      displayTopPx: placedItem.topPx,
       moved: false,
     };
+    let lastDragPuffAt = 0;
+    let lastDragTop = placedItem.topPx;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const currentRect = containerEl.getBoundingClientRect();
@@ -1105,9 +1110,23 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         targetMinutes = Math.max(minMinutes, Math.min(maxMinutes, snapped));
       }
 
+      const dragDeltaY = displayTopPx - lastDragTop;
+      const nowPerf = performance.now();
+      if (Math.abs(dragDeltaY) >= 6 && nowPerf - lastDragPuffAt >= 55) {
+        lastDragPuffAt = nowPerf;
+        lastDragTop = displayTopPx;
+        emitDragTrailVfx(
+          currentRect.left + currentRect.width / 2 + 24,
+          currentRect.top + displayTopPx + placedItem.heightPx / 2,
+          dragDeltaY
+        );
+      }
+
       latestState = {
         targetMinutes,
         swapTaskId,
+        snapTaskId,
+        displayTopPx,
         moved: latestState.moved,
       };
 
@@ -1135,6 +1154,13 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         window.setTimeout(() => {
           justDraggedRef.current = false;
         }, 80);
+
+        const dropRect = containerEl.getBoundingClientRect();
+        emitDragReleaseVfx(
+          dropRect.left + dropRect.width / 2 + 24,
+          dropRect.top + latestState.displayTopPx + placedItem.heightPx / 2,
+          Boolean(latestState.snapTaskId || latestState.swapTaskId)
+        );
 
         const swapTask = latestState.swapTaskId
           ? layout.placed.find((p) => p.task.id === latestState.swapTaskId)?.task ?? null
@@ -2863,7 +2889,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         <button
           type="button"
           onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget);
+            emitButtonBurstVfx(e.currentTarget, { major: true });
             handleMoveCarryOverToToday(carryOverTasks);
           }}
           className="sakuga-pressable inline-flex items-center gap-1 text-xs font-sans font-semibold text-[#181715] hover:text-[#57534E] cursor-pointer whitespace-nowrap"
@@ -3267,7 +3293,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <button
                   type="button"
                   onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
+                    emitButtonBurstVfx(e.currentTarget, { major: true });
                     openOverlay('calendar-add-task');
                   }}
                   className="sakuga-pressable min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] text-xs font-sans font-bold hover:bg-[#2E2C28] cursor-pointer"
@@ -3439,7 +3465,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     </div>
                     <div className="text-xs font-sans text-[#78716C]">
                       {vfxEnabled
-                        ? 'On · Crescents, dust puffs & spring pops'
+                        ? 'On · B&W manga ink bursts, clouds & SFX'
                         : 'Off · Clean reduced visual motion'}
                     </div>
                   </div>
@@ -3582,7 +3608,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   <button
                     type="button"
                     onClick={(e) => {
-                      emitButtonBurstVfx(e.currentTarget);
+                      emitButtonBurstVfx(e.currentTarget, { major: true });
                       handleDownloadBackup();
                     }}
                     className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
@@ -3601,8 +3627,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
                   <button
                     type="button"
-                    onClick={() => backupFileInputRef.current?.click()}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    onClick={(e) => {
+                      emitButtonBurstVfx(e.currentTarget, { major: true });
+                      backupFileInputRef.current?.click();
+                    }}
+                    className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Upload size={16} />
                     <span>Restore from File (.json)</span>
@@ -3678,7 +3707,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <button
                 type="button"
                 onClick={(e) => {
-                  emitButtonBurstVfx(e.currentTarget);
+                  emitButtonBurstVfx(e.currentTarget, { major: true });
                   closeOverlay();
                 }}
                 className="sakuga-pressable mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] cursor-pointer"
@@ -4141,7 +4170,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 <div className="pt-2">
                   <button
                     type="submit"
-                    onClick={(e) => emitButtonBurstVfx(e.currentTarget)}
+                    onClick={(e) => emitButtonBurstVfx(e.currentTarget, { major: true })}
                     disabled={
                       addMode === 'task'
                         ? getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
@@ -4725,7 +4754,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </button>
                   <button
                     type="submit"
-                    onClick={(e) => emitButtonBurstVfx(e.currentTarget)}
+                    onClick={(e) => emitButtonBurstVfx(e.currentTarget, { major: true })}
                     disabled={getDurationMinutesFromRange(editStartTime, editEndTime) === null}
                     className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed cursor-pointer"
                   >

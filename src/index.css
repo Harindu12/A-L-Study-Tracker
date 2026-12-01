@@ -185,13 +185,26 @@ input[type="checkbox"]:checked::before {
   }
 }
 
+@keyframes sakuga-progress-rumble {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  25% {
+    transform: translateY(-0.8px);
+  }
+  75% {
+    transform: translateY(0.8px);
+  }
+}
+
 .sakuga-pressable {
   transition: transform 150ms cubic-bezier(0.22, 1.4, 0.36, 1), background-color 150ms ease,
     border-color 150ms ease, color 150ms ease, opacity 150ms ease;
 }
 
 :root[data-sakuga-vfx='on'] .sakuga-pressable:not(:disabled):active {
-  transform: scaleX(1.035) scaleY(0.93);
+  transform: scaleX(1.04) scaleY(0.91);
 }
 
 :root[data-sakuga-vfx='on'] .sakuga-spring-pop {
@@ -210,6 +223,10 @@ input[type="checkbox"]:checked::before {
   animation: sakuga-track-wash 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+:root[data-sakuga-vfx='on'] .sakuga-progress-rumble {
+  animation: sakuga-progress-rumble 110ms linear 3;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sakuga-pressable:not(:disabled):active {
     transform: none !important;
@@ -217,7 +234,8 @@ input[type="checkbox"]:checked::before {
   .sakuga-spring-pop,
   .sakuga-banner,
   .sakuga-knob-smear,
-  .sakuga-track-wash {
+  .sakuga-track-wash,
+  .sakuga-progress-rumble {
     animation-duration: 1ms !important;
   }
 }

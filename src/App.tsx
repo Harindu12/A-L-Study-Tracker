@@ -55,7 +55,7 @@ function AppContent() {
           <button
             type="button"
             onClick={(e) => {
-              emitButtonBurstVfx(e.currentTarget);
+              emitButtonBurstVfx(e.currentTarget, { major: true });
               quickAdd.trigger();
             }}
             className="sakuga-pressable min-h-[36px] px-3 py-1.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
@@ -77,7 +77,7 @@ function AppContent() {
                 <button
                   type="button"
                   onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
+                    emitButtonBurstVfx(e.currentTarget, { major: true });
                     quickAdd.trigger();
                   }}
                   className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"

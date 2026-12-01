@@ -38,7 +38,7 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
       const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
         'button[type="submit"]'
       ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn);
+      emitButtonBurstVfx(submitBtn, { major: true });
       onAdd(name.trim());
     }
   };
@@ -162,7 +162,7 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
         <button
           type="button"
           onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget);
+            emitButtonBurstVfx(e.currentTarget, { major: true });
             openOverlay('curriculum-add-lesson');
           }}
           className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"

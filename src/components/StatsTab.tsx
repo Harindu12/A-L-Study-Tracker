@@ -821,7 +821,7 @@ export const StatsTab: React.FC = () => {
                 <button
                   type="button"
                   onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
+                    emitButtonBurstVfx(e.currentTarget, { major: true });
                     handleSaveTarget();
                   }}
                   className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] cursor-pointer"

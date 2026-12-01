@@ -49,7 +49,9 @@ export const SakugaProgressBar: React.FC<SakugaProgressBarProps> = ({
   return (
     <div
       ref={trackRef}
-      className={`relative w-full ${heightClass} rounded-full bg-[#EFECE6] overflow-hidden ${className}`}
+      className={`relative w-full ${heightClass} rounded-full bg-[#EFECE6] overflow-hidden ${
+        isClimbing && effectiveVfxEnabled ? 'sakuga-progress-rumble' : ''
+      } ${className}`}
     >
       <div
         className="relative h-full rounded-full transition-[width] duration-300 ease-out"
@@ -61,7 +63,7 @@ export const SakugaProgressBar: React.FC<SakugaProgressBarProps> = ({
         {isClimbing && clamped > 0 && (
           <span
             aria-hidden="true"
-            className="absolute right-0 top-0 bottom-0 w-3 rounded-full bg-white/55 blur-[1px]"
+            className="absolute right-0 top-0 bottom-0 w-2.5 rounded-full bg-[#FFFDF9]/85"
           />
         )}
       </div>

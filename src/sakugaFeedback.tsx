@@ -13,6 +13,13 @@ import { Check, Volume2, VolumeX, Zap } from 'lucide-react';
 const SOUND_STORAGE_KEY = 'al_study_tracker_sound_enabled';
 const VFX_STORAGE_KEY = 'al_study_tracker_vfx_enabled';
 
+// Pure Black & White Manga Ink Palette
+const MANGA_INK = '#181715';
+const MANGA_WHITE = '#FFFDF9';
+const MANGA_SMOKE_LIGHT = '#EFECE6';
+const MANGA_SMOKE_MID = '#D6D1C7';
+const MANGA_GRAY = '#78716C';
+
 export type SakugaVfxVariant = 'tick' | 'milestone';
 
 export interface TriggerCompletionVfxOptions {
@@ -25,12 +32,16 @@ export interface TriggerCompletionVfxOptions {
   subtitle?: string;
 }
 
+export interface ButtonBurstOptions {
+  major?: boolean;
+  sfx?: string;
+}
+
 interface CelebrationBanner {
   id: string;
   variant: SakugaVfxVariant;
   title: string;
   subtitle?: string;
-  color: string;
   comboCount: number;
 }
 
@@ -48,11 +59,14 @@ interface SakugaFeedbackContextValue {
     direction?: -1 | 0 | 1,
     color?: string
   ) => void;
-  emitButtonBurstVfx: (targetEl?: HTMLElement | null, color?: string) => void;
+  emitButtonBurstVfx: (
+    targetEl?: HTMLElement | null,
+    optionsOrColor?: ButtonBurstOptions | string
+  ) => void;
   emitProgressSparkVfx: (
     x: number,
     y: number,
-    color?: string,
+    colorOrComplete?: string | boolean,
     isComplete?: boolean
   ) => void;
   emitToggleSplashVfx: (
@@ -60,6 +74,8 @@ interface SakugaFeedbackContextValue {
     checked?: boolean,
     color?: string
   ) => void;
+  emitDragTrailVfx: (x: number, y: number, deltaY?: number) => void;
+  emitDragReleaseVfx: (x: number, y: number, snapped?: boolean) => void;
 }
 
 const SakugaFeedbackContext = createContext<SakugaFeedbackContextValue | undefined>(undefined);
@@ -74,7 +90,7 @@ type CanvasParticle =
       sweep: number;
       spinSpeed: number;
       thickness: number;
-      color: string;
+      invert: boolean;
       age: number;
       life: number;
     }
@@ -87,21 +103,35 @@ type CanvasParticle =
       size: number;
       rot: number;
       rotSpeed: number;
-      color: string;
+      invert: boolean;
       age: number;
       life: number;
       drag: number;
     }
   | {
-      kind: 'dust';
+      kind: 'cloud';
       x: number;
       y: number;
       vx: number;
       vy: number;
       rStart: number;
       rEnd: number;
-      color: string;
+      lobes: number;
+      rot: number;
+      shade: 'white' | 'smoke';
       alpha: number;
+      age: number;
+      life: number;
+    }
+  | {
+      kind: 'pebble';
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      size: number;
+      gravity: number;
+      invert: boolean;
       age: number;
       life: number;
     }
@@ -113,7 +143,7 @@ type CanvasParticle =
       speed: number;
       length: number;
       width: number;
-      color: string;
+      invert: boolean;
       age: number;
       life: number;
     }
@@ -124,7 +154,6 @@ type CanvasParticle =
       rStart: number;
       rEnd: number;
       lineWidth: number;
-      color: string;
       age: number;
       life: number;
       delay: number;
@@ -138,7 +167,19 @@ type CanvasParticle =
       length: number;
       thickness: number;
       angle: number;
-      color: string;
+      invert: boolean;
+      age: number;
+      life: number;
+    }
+  | {
+      kind: 'sfx';
+      text: string;
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      fontSize: number;
+      tilt: number;
       age: number;
       life: number;
     };
@@ -149,6 +190,13 @@ function easeOutCubic(t: number): number {
 
 function easeOutQuart(t: number): number {
   return 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 4);
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  const x = Math.min(1, Math.max(0, t));
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
 function getSharedAudioContext(ref: React.MutableRefObject<AudioContext | null>): AudioContext | null {
@@ -289,9 +337,11 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
 
   // Shared viewport HiDPI canvas engine
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const measureCtxRef = useRef<CanvasRenderingContext2D | null>(null);
   const particlesRef = useRef<CanvasParticle[]>([]);
   const rafRef = useRef<number | null>(null);
   const lastFrameRef = useRef<number>(0);
+  const lastInputDustAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -402,11 +452,11 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           const t = (p.age - p.delay) / (p.life - p.delay);
           const eased = easeOutCubic(t);
           const radius = p.rStart + (p.rEnd - p.rStart) * eased;
-          const alpha = (1 - t) * 0.72;
+          const alpha = (1 - t) * 0.85;
           ctx.save();
           ctx.globalAlpha = Math.max(0, alpha);
-          ctx.strokeStyle = p.color;
-          ctx.lineWidth = Math.max(0.8, p.lineWidth * (1 - t * 0.5));
+          ctx.strokeStyle = MANGA_INK;
+          ctx.lineWidth = Math.max(0.9, p.lineWidth * (1 - t * 0.55));
           ctx.beginPath();
           ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
           ctx.stroke();
@@ -420,17 +470,15 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           const eased = easeOutQuart(t);
           const curAngle = p.startAngle + p.spinSpeed * eased;
           const sweepNow = p.sweep * (t < 0.35 ? easeOutCubic(t / 0.35) : 1 - (t - 0.35) / 0.65);
-          const alpha = t < 0.2 ? 0.92 : (1 - t) * 0.95;
+          const alpha = t < 0.2 ? 0.96 : (1 - t) * 0.96;
 
           if (sweepNow > 0.04) {
             const segments = 12;
             const radius = p.radius + eased * 7;
             ctx.save();
             ctx.globalAlpha = Math.max(0, alpha);
-            ctx.fillStyle = p.color;
             ctx.beginPath();
 
-            // Outer edge of tapered crescent
             for (let s = 0; s <= segments; s++) {
               const frac = s / segments;
               const a = curAngle + sweepNow * frac;
@@ -441,7 +489,6 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
               if (s === 0) ctx.moveTo(px, py);
               else ctx.lineTo(px, py);
             }
-            // Inner edge back
             for (let s = segments; s >= 0; s--) {
               const frac = s / segments;
               const a = curAngle + sweepNow * frac;
@@ -452,7 +499,20 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
               ctx.lineTo(px, py);
             }
             ctx.closePath();
-            ctx.fill();
+
+            if (p.invert) {
+              // Crisp paper-white slash with bold manga ink outline
+              ctx.fillStyle = MANGA_WHITE;
+              ctx.fill();
+              ctx.strokeStyle = MANGA_INK;
+              ctx.lineWidth = 1.35;
+              ctx.lineJoin = 'round';
+              ctx.stroke();
+            } else {
+              // Pure black ink slash
+              ctx.fillStyle = MANGA_INK;
+              ctx.fill();
+            }
             ctx.restore();
           }
 
@@ -463,54 +523,110 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
         if (p.kind === 'shard') {
           const dragFactor = Math.pow(p.drag, dt * 60);
           p.vx *= dragFactor;
-          p.vy = p.vy * dragFactor + 14 * dt; // subtle paper settle
+          p.vy = p.vy * dragFactor + 18 * dt;
           p.x += p.vx * dt;
           p.y += p.vy * dt;
           p.rot += p.rotSpeed * dt;
 
           const t = p.age / p.life;
-          const scale = t < 0.18 ? 0.6 + (t / 0.18) * 0.5 : 1.1 * (1 - (t - 0.18) / 0.82);
-          const alpha = t < 0.7 ? 0.95 : (1 - t) / 0.3;
+          const scale = t < 0.18 ? 0.65 + (t / 0.18) * 0.45 : 1.1 * (1 - (t - 0.18) / 0.82);
+          const alpha = t < 0.72 ? 0.96 : (1 - t) / 0.28;
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, alpha);
           ctx.translate(p.x, p.y);
           ctx.rotate(p.rot);
           ctx.scale(Math.max(0.1, scale), Math.max(0.1, scale));
-          ctx.fillStyle = p.color;
+
           ctx.beginPath();
           ctx.moveTo(0, -p.size);
           ctx.lineTo(p.size * 0.65, 0);
-          ctx.lineTo(0, p.size * 0.9);
+          ctx.lineTo(0, p.size * 0.95);
           ctx.lineTo(-p.size * 0.65, 0);
           ctx.closePath();
-          ctx.fill();
+
+          if (p.invert) {
+            ctx.fillStyle = MANGA_WHITE;
+            ctx.fill();
+            ctx.strokeStyle = MANGA_INK;
+            ctx.lineWidth = 1.25;
+            ctx.lineJoin = 'round';
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = MANGA_INK;
+            ctx.fill();
+          }
           ctx.restore();
 
           nextList.push(p);
           continue;
         }
 
-        if (p.kind === 'dust') {
-          p.vx *= Math.pow(0.92, dt * 60);
-          p.vy = p.vy * Math.pow(0.92, dt * 60) - 10 * dt;
+        if (p.kind === 'cloud') {
+          p.vx *= Math.pow(0.91, dt * 60);
+          p.vy = p.vy * Math.pow(0.91, dt * 60) - 9 * dt;
           p.x += p.vx * dt;
           p.y += p.vy * dt;
 
           const t = p.age / p.life;
           const eased = easeOutCubic(t);
           const r = p.rStart + (p.rEnd - p.rStart) * eased;
-          const alpha = p.alpha * (t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8);
+          const alpha = p.alpha * (t < 0.18 ? t / 0.18 : 1 - (t - 0.18) / 0.82);
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, alpha);
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(24, 23, 21, 0.12)';
-          ctx.lineWidth = 0.8;
-          ctx.stroke();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.rot);
+
+          // Multi-lobed hand-drawn manga smoke puff (ink outline behind white/smoke fill)
+          const lobePositions: Array<{ ox: number; oy: number; lr: number }> = [{ ox: 0, oy: 0, lr: r }];
+          for (let l = 0; l < p.lobes; l++) {
+            const la = (l / p.lobes) * Math.PI * 2;
+            lobePositions.push({
+              ox: Math.cos(la) * r * 0.45,
+              oy: Math.sin(la) * r * 0.42,
+              lr: r * (0.58 + (l % 2) * 0.12),
+            });
+          }
+
+          // Pass 1: crisp ink silhouette border
+          ctx.fillStyle = MANGA_INK;
+          for (const lb of lobePositions) {
+            ctx.beginPath();
+            ctx.arc(lb.ox, lb.oy, lb.lr + 1.15, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // Pass 2: crisp paper-white / halftone smoke interior
+          ctx.fillStyle = p.shade === 'white' ? MANGA_WHITE : MANGA_SMOKE_LIGHT;
+          for (const lb of lobePositions) {
+            ctx.beginPath();
+            ctx.arc(lb.ox, lb.oy, lb.lr, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+
+          nextList.push(p);
+          continue;
+        }
+
+        if (p.kind === 'pebble') {
+          p.vx *= Math.pow(0.95, dt * 60);
+          p.vy += p.gravity * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+
+          const t = p.age / p.life;
+          const alpha = t < 0.7 ? 0.92 : (1 - t) / 0.3;
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, alpha);
+          ctx.fillStyle = p.invert ? MANGA_WHITE : MANGA_INK;
+          ctx.strokeStyle = MANGA_INK;
+          ctx.lineWidth = 1;
+          ctx.fillRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size * 0.85);
+          if (p.invert) {
+            ctx.strokeRect(p.x - p.size * 0.5, p.y - p.size * 0.5, p.size, p.size * 0.85);
+          }
           ctx.restore();
 
           nextList.push(p);
@@ -530,14 +646,23 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           ctx.globalAlpha = Math.max(0, alpha);
           ctx.translate(cx, cy);
           ctx.rotate(p.angle);
-          ctx.fillStyle = p.color;
           ctx.beginPath();
           ctx.moveTo(curLen, 0);
           ctx.lineTo(-curLen * 0.35, -p.width);
           ctx.lineTo(-curLen * 0.15, 0);
           ctx.lineTo(-curLen * 0.35, p.width);
           ctx.closePath();
-          ctx.fill();
+
+          if (p.invert) {
+            ctx.fillStyle = MANGA_WHITE;
+            ctx.fill();
+            ctx.strokeStyle = MANGA_INK;
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = MANGA_INK;
+            ctx.fill();
+          }
           ctx.restore();
 
           nextList.push(p);
@@ -548,20 +673,60 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           p.x += p.vx * dt;
           p.y += p.vy * dt;
           const t = p.age / p.life;
-          const len = p.length * (1 - easeOutCubic(t) * 0.7);
-          const alpha = (1 - t) * 0.42;
+          const len = p.length * (1 - easeOutCubic(t) * 0.72);
+          const alpha = (1 - t) * 0.55;
 
           ctx.save();
           ctx.globalAlpha = Math.max(0, alpha);
           ctx.translate(p.x, p.y);
           ctx.rotate(p.angle);
-          ctx.fillStyle = p.color;
           ctx.beginPath();
           ctx.moveTo(len * 0.5, 0);
           ctx.quadraticCurveTo(0, -p.thickness, -len * 0.5, 0);
           ctx.quadraticCurveTo(0, p.thickness, len * 0.5, 0);
           ctx.closePath();
-          ctx.fill();
+          if (p.invert) {
+            ctx.fillStyle = MANGA_WHITE;
+            ctx.fill();
+            ctx.strokeStyle = MANGA_INK;
+            ctx.lineWidth = 1.1;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = MANGA_INK;
+            ctx.fill();
+          }
+          ctx.restore();
+
+          nextList.push(p);
+          continue;
+        }
+
+        if (p.kind === 'sfx') {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          const t = p.age / p.life;
+          const popScale = t < 0.25 ? easeOutBack(t / 0.25) : 1 + (t - 0.25) * 0.08;
+          const alpha = t < 0.62 ? 1 : 1 - (t - 0.62) / 0.38;
+
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, alpha);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.tilt);
+          ctx.scale(popScale, popScale);
+          ctx.font = `900 italic ${p.fontSize}px "Plus Jakarta Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          ctx.miterLimit = 2;
+
+          // Hard manga ink drop-offset + heavy ink outline + crisp paper-white face
+          ctx.fillStyle = MANGA_INK;
+          ctx.fillText(p.text, 1.5, 1.8);
+          ctx.strokeStyle = MANGA_INK;
+          ctx.lineWidth = Math.max(3.2, p.fontSize * 0.24);
+          ctx.strokeText(p.text, 0, 0);
+          ctx.fillStyle = MANGA_WHITE;
+          ctx.fillText(p.text, 0, 0);
           ctx.restore();
 
           nextList.push(p);
@@ -585,11 +750,113 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   const enqueueParticles = useCallback(
     (items: CanvasParticle[]) => {
       if (!effectiveVfxRef.current || items.length === 0) return;
-      particlesRef.current = [...particlesRef.current.slice(-140), ...items];
+      particlesRef.current = [...particlesRef.current.slice(-160), ...items];
       startCanvasLoop();
     },
     [startCanvasLoop]
   );
+
+  // Clamp SFX coordinates safely inside viewport edges
+  const clampedSfxCoords = (rawX: number, rawY: number) => {
+    if (typeof window === 'undefined') return { x: rawX, y: rawY };
+    return {
+      x: Math.max(36, Math.min(window.innerWidth - 36, rawX)),
+      y: Math.max(28, Math.min(window.innerHeight - 28, rawY)),
+    };
+  };
+
+  // Global Sakuga Input Caret Dust (sakuga-input)
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+
+    const handleGlobalInput = (e: Event) => {
+      if (!effectiveVfxRef.current) return;
+      const now = performance.now();
+      if (now - lastInputDustAtRef.current < 42) return;
+
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+      if (target instanceof HTMLInputElement) {
+        const type = (target.type || 'text').toLowerCase();
+        if (!['text', 'search', 'url', 'email', 'password'].includes(type)) return;
+      }
+
+      const rect = target.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const style = window.getComputedStyle(target);
+      const padLeft = parseFloat(style.paddingLeft) || 10;
+      const padTop = parseFloat(style.paddingTop) || 8;
+      const fontSize = parseFloat(style.fontSize) || 14;
+      const selPos = target.selectionStart ?? target.value.length;
+
+      if (!measureCtxRef.current) {
+        const c = document.createElement('canvas');
+        measureCtxRef.current = c.getContext('2d');
+      }
+
+      let caretX = rect.left + padLeft + 6;
+      let caretY = rect.top + rect.height / 2;
+
+      if (target instanceof HTMLInputElement && measureCtxRef.current) {
+        measureCtxRef.current.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const textBefore = target.value.slice(0, selPos);
+        const textWidth = measureCtxRef.current.measureText(textBefore).width;
+        caretX = rect.left + padLeft + textWidth - target.scrollLeft;
+      } else if (target instanceof HTMLTextAreaElement && measureCtxRef.current) {
+        measureCtxRef.current.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const beforeCursor = target.value.slice(0, selPos);
+        const lines = beforeCursor.split('\n');
+        const currentLine = lines[lines.length - 1] || '';
+        const textWidth = measureCtxRef.current.measureText(currentLine).width;
+        const lineHeight = parseFloat(style.lineHeight) || fontSize * 1.4;
+        caretX = rect.left + padLeft + (textWidth % Math.max(40, rect.width - padLeft * 2));
+        caretY =
+          rect.top +
+          padTop +
+          Math.min(rect.height - padTop - 6, (lines.length - 0.5) * lineHeight - target.scrollTop);
+      }
+
+      const clampedX = Math.max(rect.left + 8, Math.min(rect.right - 8, caretX));
+      const clampedY = Math.max(rect.top + 8, Math.min(rect.bottom - 8, caretY));
+      lastInputDustAtRef.current = now;
+
+      const items: CanvasParticle[] = [
+        {
+          kind: 'cloud',
+          x: clampedX + (Math.random() - 0.5) * 4,
+          y: clampedY + 3,
+          vx: (Math.random() - 0.5) * 26,
+          vy: -16 - Math.random() * 14,
+          rStart: 1.8,
+          rEnd: 4.4,
+          lobes: 2,
+          rot: Math.random() * Math.PI,
+          shade: 'smoke',
+          alpha: 0.72,
+          age: 0,
+          life: 0.28,
+        },
+        {
+          kind: 'pebble',
+          x: clampedX,
+          y: clampedY + 2,
+          vx: -18 - Math.random() * 18,
+          vy: -22 - Math.random() * 16,
+          size: 2.1,
+          gravity: 95,
+          invert: false,
+          age: 0,
+          life: 0.3,
+        },
+      ];
+
+      enqueueParticles(items);
+    };
+
+    document.addEventListener('input', handleGlobalInput, true);
+    return () => document.removeEventListener('input', handleGlobalInput, true);
+  }, [enqueueParticles]);
 
   const setSoundEnabled = useCallback((enabled: boolean) => {
     setSoundEnabledState(enabled);
@@ -608,22 +875,19 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   }, []);
 
   const emitCheckboxBurst = useCallback(
-    (x: number, y: number, accentColor: string, isMilestone: boolean) => {
+    (x: number, y: number, isMilestone: boolean) => {
       const items: CanvasParticle[] = [];
-      const inkColors = [accentColor, '#181715', '#D97706', '#16A34A'];
-      const dustColors = ['#EDEAE2', '#D6D1C7', '#E4E0D8'];
 
-      // Shockwave rings
+      // Crisp B&W manga shockwave rings
       items.push({
         kind: 'ring',
         x,
         y,
         rStart: isMilestone ? 12 : 9,
-        rEnd: isMilestone ? 48 : 29,
-        lineWidth: isMilestone ? 2.4 : 1.8,
-        color: accentColor,
+        rEnd: isMilestone ? 54 : 30,
+        lineWidth: isMilestone ? 2.6 : 1.9,
         age: 0,
-        life: isMilestone ? 0.5 : 0.36,
+        life: isMilestone ? 0.52 : 0.36,
         delay: 0,
       });
 
@@ -633,57 +897,56 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           x,
           y,
           rStart: 10,
-          rEnd: 60,
-          lineWidth: 1.5,
-          color: '#D97706',
+          rEnd: 68,
+          lineWidth: 1.6,
           age: 0,
-          life: 0.58,
+          life: 0.6,
           delay: 0.06,
         });
       }
 
-      // Twin sweeping crescent slashes around the checkbox
+      // Twin / triple sweeping B&W crescent slashes around checkbox
       const baseRot = Math.random() * Math.PI * 2;
-      const crescentCount = isMilestone ? 3 : 2;
+      const crescentCount = isMilestone ? 4 : 2;
       for (let c = 0; c < crescentCount; c++) {
         items.push({
           kind: 'crescent',
           x,
           y,
-          radius: isMilestone ? 17 + c * 6 : 13 + c * 3,
+          radius: isMilestone ? 18 + c * 6 : 13 + c * 3.5,
           startAngle: baseRot + (c * Math.PI * 2) / crescentCount,
-          sweep: isMilestone ? 2.15 : 1.85,
-          spinSpeed: (c % 2 === 0 ? 1 : -1) * (isMilestone ? 2.4 : 2.1),
-          thickness: isMilestone ? 4.2 : 3.2,
-          color: c === 0 ? accentColor : '#181715',
+          sweep: isMilestone ? 2.25 : 1.9,
+          spinSpeed: (c % 2 === 0 ? 1 : -1) * (isMilestone ? 2.6 : 2.15),
+          thickness: isMilestone ? 4.4 : 3.3,
+          invert: c % 2 === 0,
           age: 0,
-          life: isMilestone ? 0.42 : 0.3,
+          life: isMilestone ? 0.44 : 0.31,
         });
       }
 
-      // Tumbling crystal shards
+      // Faceted B&W crystal shards
       const shardCount = isMilestone ? 14 : 7;
       for (let i = 0; i < shardCount; i++) {
         const angle = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-        const speed = (isMilestone ? 115 : 75) + Math.random() * (isMilestone ? 105 : 65);
+        const speed = (isMilestone ? 120 : 78) + Math.random() * (isMilestone ? 110 : 65);
         items.push({
           kind: 'shard',
           x,
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
-          size: isMilestone ? 3.5 + (i % 3) * 1.4 : 2.8 + (i % 2) * 1.2,
+          size: isMilestone ? 3.8 + (i % 3) * 1.4 : 3 + (i % 2) * 1.2,
           rot: angle,
           rotSpeed: (i % 2 === 0 ? 1 : -1) * (6 + Math.random() * 6),
-          color: i % 3 === 0 ? '#181715' : inkColors[i % inkColors.length],
+          invert: i % 2 === 0,
           age: 0,
           life: isMilestone ? 0.58 : 0.42,
           drag: 0.91,
         });
       }
 
-      // Ink wedges along cardinal burst axes
-      const wedgeCount = isMilestone ? 8 : 4;
+      // Sharp manga ink impact wedges
+      const wedgeCount = isMilestone ? 10 : 4;
       for (let w = 0; w < wedgeCount; w++) {
         const angle = (w / wedgeCount) * Math.PI * 2 + 0.35;
         items.push({
@@ -691,32 +954,51 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           x,
           y,
           angle,
-          speed: isMilestone ? 155 : 115,
-          length: isMilestone ? 13 : 9,
-          width: isMilestone ? 2.6 : 1.9,
-          color: w % 2 === 0 ? accentColor : '#181715',
+          speed: isMilestone ? 165 : 120,
+          length: isMilestone ? 14 : 9.5,
+          width: isMilestone ? 2.7 : 2,
+          invert: w % 3 === 0,
           age: 0,
-          life: isMilestone ? 0.34 : 0.25,
+          life: isMilestone ? 0.36 : 0.25,
         });
       }
 
-      // Warm paper-dust cumulus puffs
-      const dustCount = isMilestone ? 8 : 4;
-      for (let d = 0; d < dustCount; d++) {
-        const angle = (d / dustCount) * Math.PI * 2 + Math.random() * 0.5;
-        const speed = (isMilestone ? 52 : 34) + Math.random() * 28;
+      // Multi-lobed B&W manga smoke clouds
+      const cloudCount = isMilestone ? 7 : 3;
+      for (let d = 0; d < cloudCount; d++) {
+        const angle = (d / cloudCount) * Math.PI * 2 + Math.random() * 0.45;
+        const speed = (isMilestone ? 54 : 34) + Math.random() * 28;
         items.push({
-          kind: 'dust',
-          x: x + Math.cos(angle) * 4,
-          y: y + Math.sin(angle) * 4,
+          kind: 'cloud',
+          x: x + Math.cos(angle) * 5,
+          y: y + Math.sin(angle) * 5,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed,
-          rStart: isMilestone ? 3.5 : 2.5,
-          rEnd: isMilestone ? 9.5 : 6.5,
-          color: dustColors[d % dustColors.length],
-          alpha: 0.72,
+          rStart: isMilestone ? 3.8 : 2.6,
+          rEnd: isMilestone ? 10 : 6.2,
+          lobes: 3,
+          rot: Math.random() * Math.PI,
+          shade: d % 2 === 0 ? 'white' : 'smoke',
+          alpha: 0.85,
           age: 0,
           life: isMilestone ? 0.52 : 0.38,
+        });
+      }
+
+      // Bold B&W Manga SFX stamp on milestones
+      if (isMilestone) {
+        const pos = clampedSfxCoords(x + 22, y - 24);
+        items.push({
+          kind: 'sfx',
+          text: 'ドン!',
+          x: pos.x,
+          y: pos.y,
+          vx: 10,
+          vy: -22,
+          fontSize: 18,
+          tilt: -0.14,
+          age: 0,
+          life: 0.72,
         });
       }
 
@@ -726,7 +1008,7 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   );
 
   const emitToastLandingVfx = useCallback(
-    (accentColor: string) => {
+    (isMilestone: boolean) => {
       if (!effectiveVfxRef.current || typeof window === 'undefined') return;
       const cx = window.innerWidth / 2;
       const topY = window.innerWidth >= 768 ? 38 : 30;
@@ -737,39 +1019,57 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           y: topY,
           vx: 0,
           vy: 14,
-          length: 140,
-          thickness: 5,
+          length: 165,
+          thickness: 5.5,
           angle: 0,
-          color: accentColor,
+          invert: true,
           age: 0,
-          life: 0.26,
+          life: 0.28,
         },
       ];
-      // Landing paper-dust puffs at left & right edges of toast
-      [-86, 86].forEach((dx) => {
+
+      // Rolling manga clouds at both landing edges of toast
+      [-94, 94].forEach((dx, idx) => {
         for (let i = 0; i < 2; i++) {
           items.push({
-            kind: 'dust',
+            kind: 'cloud',
             x: cx + dx,
             y: topY + 6,
-            vx: dx > 0 ? 28 + i * 14 : -(28 + i * 14),
+            vx: dx > 0 ? 30 + i * 16 : -(30 + i * 16),
             vy: -10 + i * 12,
-            rStart: 3,
-            rEnd: 8.5,
-            color: i === 0 ? '#EDEAE2' : '#D6D1C7',
-            alpha: 0.7,
+            rStart: 3.2,
+            rEnd: 8.8,
+            lobes: 3,
+            rot: i + idx,
+            shade: i === 0 ? 'white' : 'smoke',
+            alpha: 0.85,
             age: 0,
-            life: 0.42,
+            life: 0.44,
           });
         }
       });
+
+      const sfxPos = clampedSfxCoords(cx + 125, topY + 14);
+      items.push({
+        kind: 'sfx',
+        text: isMilestone ? 'ドン!' : 'ズザッ',
+        x: sfxPos.x,
+        y: sfxPos.y,
+        vx: 14,
+        vy: -8,
+        fontSize: isMilestone ? 16 : 13,
+        tilt: -0.1,
+        age: 0,
+        life: 0.65,
+      });
+
       enqueueParticles(items);
     },
     [enqueueParticles]
   );
 
   const emitTabLandingVfx = useCallback(
-    (targetEl?: HTMLElement | null, direction: -1 | 0 | 1 = 0, color = '#181715') => {
+    (targetEl?: HTMLElement | null, direction: -1 | 0 | 1 = 0) => {
       if (!effectiveVfxRef.current || !targetEl) return;
       const rect = targetEl.getBoundingClientRect();
       if (rect.width <= 0 && rect.height <= 0) return;
@@ -778,35 +1078,35 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
       const bottomY = rect.bottom - 3;
       const items: CanvasParticle[] = [];
 
-      // Subtle smear trail along slide direction
       if (direction !== 0) {
         items.push({
           kind: 'smear',
-          x: cx - direction * 14,
+          x: cx - direction * 16,
           y: rect.top + rect.height / 2,
-          vx: direction * 90,
+          vx: direction * 96,
           vy: 0,
-          length: Math.min(48, rect.width * 0.75),
-          thickness: 3.5,
+          length: Math.min(54, rect.width * 0.8),
+          thickness: 3.8,
           angle: 0,
-          color: '#78716C',
+          invert: false,
           age: 0,
           life: 0.22,
         });
       }
 
-      // Small paper-dust puffs & micro-wedges on landing
       [-1, 1].forEach((side) => {
         items.push({
-          kind: 'dust',
+          kind: 'cloud',
           x: cx + side * Math.min(18, rect.width * 0.25),
           y: bottomY,
           vx: side * 26,
           vy: -14,
           rStart: 2.2,
           rEnd: 5.8,
-          color: '#D6D1C7',
-          alpha: 0.72,
+          lobes: 3,
+          rot: side,
+          shade: side > 0 ? 'white' : 'smoke',
+          alpha: 0.82,
           age: 0,
           life: 0.34,
         });
@@ -815,14 +1115,30 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           x: cx + side * 6,
           y: bottomY,
           angle: side > 0 ? -0.35 : Math.PI + 0.35,
-          speed: 78,
-          length: 7,
-          width: 1.5,
-          color,
+          speed: 82,
+          length: 7.5,
+          width: 1.6,
+          invert: side > 0,
           age: 0,
           life: 0.22,
         });
       });
+
+      if (direction !== 0) {
+        const pos = clampedSfxCoords(cx + direction * 18, rect.top - 8);
+        items.push({
+          kind: 'sfx',
+          text: 'ズザッ',
+          x: pos.x,
+          y: pos.y,
+          vx: direction * 16,
+          vy: -12,
+          fontSize: 11.5,
+          tilt: direction * -0.1,
+          age: 0,
+          life: 0.48,
+        });
+      }
 
       enqueueParticles(items);
     },
@@ -830,48 +1146,69 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   );
 
   const emitButtonBurstVfx = useCallback(
-    (targetEl?: HTMLElement | null, color = '#181715') => {
+    (targetEl?: HTMLElement | null, optionsOrColor?: ButtonBurstOptions | string) => {
       if (!effectiveVfxRef.current || !targetEl) return;
       const rect = targetEl.getBoundingClientRect();
       if (rect.width <= 0 && rect.height <= 0) return;
 
+      const options: ButtonBurstOptions =
+        typeof optionsOrColor === 'object' && optionsOrColor !== null ? optionsOrColor : {};
+      const isMajor = !!options.major;
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       const items: CanvasParticle[] = [];
 
-      // Crisp corner ink wedges & small paper dust puffs
+      // Rolling B&W manga clouds & impact wedges at button corners
       const angles = [-2.45, -0.69, 0.69, 2.45];
       angles.forEach((angle, idx) => {
-        const edgeX = cx + Math.cos(angle) * (rect.width * 0.36);
-        const edgeY = cy + Math.sin(angle) * (rect.height * 0.36);
+        const edgeX = cx + Math.cos(angle) * (rect.width * 0.38);
+        const edgeY = cy + Math.sin(angle) * (rect.height * 0.38);
 
         items.push({
           kind: 'wedge',
           x: edgeX,
           y: edgeY,
           angle,
-          speed: 86,
-          length: 8,
-          width: 1.6,
-          color: idx % 2 === 0 ? color : '#78716C',
+          speed: isMajor ? 104 : 84,
+          length: isMajor ? 9.5 : 7.5,
+          width: isMajor ? 2 : 1.6,
+          invert: idx % 2 === 0,
           age: 0,
-          life: 0.24,
+          life: 0.25,
         });
 
         items.push({
-          kind: 'dust',
+          kind: 'cloud',
           x: edgeX,
           y: edgeY,
-          vx: Math.cos(angle) * 28,
-          vy: Math.sin(angle) * 24,
-          rStart: 2.2,
-          rEnd: 5.5,
-          color: '#E4E0D8',
-          alpha: 0.68,
+          vx: Math.cos(angle) * (isMajor ? 34 : 24),
+          vy: Math.sin(angle) * (isMajor ? 28 : 20),
+          rStart: isMajor ? 2.8 : 2.1,
+          rEnd: isMajor ? 7.2 : 5.2,
+          lobes: 3,
+          rot: idx,
+          shade: idx % 2 === 0 ? 'white' : 'smoke',
+          alpha: 0.85,
           age: 0,
-          life: 0.32,
+          life: 0.34,
         });
       });
+
+      if (isMajor) {
+        const pos = clampedSfxCoords(rect.right + 10, rect.top - 8);
+        items.push({
+          kind: 'sfx',
+          text: options.sfx || 'ドン!',
+          x: pos.x,
+          y: pos.y,
+          vx: 12,
+          vy: -16,
+          fontSize: 13.5,
+          tilt: -0.12,
+          age: 0,
+          life: 0.54,
+        });
+      }
 
       enqueueParticles(items);
     },
@@ -879,36 +1216,37 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   );
 
   const emitProgressSparkVfx = useCallback(
-    (x: number, y: number, color = '#16A34A', isComplete = false) => {
+    (x: number, y: number, colorOrComplete?: string | boolean, isCompleteArg = false) => {
       if (!effectiveVfxRef.current) return;
+      const isComplete =
+        typeof colorOrComplete === 'boolean' ? colorOrComplete : isCompleteArg;
       const items: CanvasParticle[] = [];
 
       if (isComplete) {
-        // 100% end-of-bar crescent + crystal shard burst!
+        // 100% end-of-bar B&W manga impact burst + crescent + crystal chips + ドン!
         items.push({
           kind: 'ring',
           x,
           y,
           rStart: 4,
-          rEnd: 24,
-          lineWidth: 2,
-          color,
+          rEnd: 28,
+          lineWidth: 2.1,
           age: 0,
-          life: 0.38,
+          life: 0.4,
           delay: 0,
         });
         items.push({
           kind: 'crescent',
           x,
           y,
-          radius: 11,
+          radius: 12,
           startAngle: -1.1,
-          sweep: 2.2,
-          spinSpeed: 2.3,
-          thickness: 3.2,
-          color,
+          sweep: 2.3,
+          spinSpeed: 2.4,
+          thickness: 3.4,
+          invert: true,
           age: 0,
-          life: 0.32,
+          life: 0.34,
         });
         for (let i = 0; i < 6; i++) {
           const angle = -Math.PI * 0.75 + (i / 5) * Math.PI * 1.5;
@@ -916,46 +1254,74 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
             kind: 'shard',
             x,
             y,
-            vx: Math.cos(angle) * (65 + Math.random() * 45),
-            vy: Math.sin(angle) * (65 + Math.random() * 45),
-            size: 3.2,
+            vx: Math.cos(angle) * (68 + Math.random() * 45),
+            vy: Math.sin(angle) * (68 + Math.random() * 45),
+            size: 3.3,
             rot: angle,
             rotSpeed: (i % 2 === 0 ? 1 : -1) * 8,
-            color: i % 2 === 0 ? color : '#181715',
+            invert: i % 2 === 0,
             age: 0,
-            life: 0.44,
+            life: 0.45,
             drag: 0.91,
           });
         }
+        const pos = clampedSfxCoords(x - 10, y - 18);
+        items.push({
+          kind: 'sfx',
+          text: 'ドン!',
+          x: pos.x,
+          y: pos.y,
+          vx: 8,
+          vy: -16,
+          fontSize: 13.5,
+          tilt: -0.1,
+          age: 0,
+          life: 0.58,
+        });
       } else {
-        // Leading-edge climb dust & micro-wedges
-        for (let i = 0; i < 2; i++) {
+        // Leading-edge B&W manga storm cloud + lifting pebbles + subtle ゴゴゴ rumble
+        items.push({
+          kind: 'cloud',
+          x: x - 2,
+          y,
+          vx: -20,
+          vy: -10,
+          rStart: 2.4,
+          rEnd: 6.2,
+          lobes: 3,
+          rot: Math.random() * Math.PI,
+          shade: 'white',
+          alpha: 0.85,
+          age: 0,
+          life: 0.34,
+        });
+        for (let i = 0; i < 3; i++) {
           items.push({
-            kind: 'dust',
+            kind: 'pebble',
             x,
             y,
-            vx: -18 - i * 14,
-            vy: (i === 0 ? -1 : 1) * 14,
-            rStart: 1.8,
-            rEnd: 4.8,
-            color: '#D6D1C7',
-            alpha: 0.65,
+            vx: -14 - Math.random() * 24,
+            vy: -28 - Math.random() * 22,
+            size: 2.2,
+            gravity: 110,
+            invert: i % 2 === 0,
             age: 0,
-            life: 0.3,
-          });
-          items.push({
-            kind: 'wedge',
-            x,
-            y,
-            angle: (i === 0 ? -0.55 : 0.55),
-            speed: 75,
-            length: 6.5,
-            width: 1.4,
-            color,
-            age: 0,
-            life: 0.22,
+            life: 0.36,
           });
         }
+        const pos = clampedSfxCoords(x, y - 14);
+        items.push({
+          kind: 'sfx',
+          text: 'ゴゴゴ',
+          x: pos.x,
+          y: pos.y,
+          vx: 6,
+          vy: -12,
+          fontSize: 10.5,
+          tilt: -0.06,
+          age: 0,
+          life: 0.44,
+        });
       }
 
       enqueueParticles(items);
@@ -964,7 +1330,7 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
   );
 
   const emitToggleSplashVfx = useCallback(
-    (targetEl?: HTMLElement | null, checked = true, color = '#181715') => {
+    (targetEl?: HTMLElement | null, checked = true) => {
       if (!effectiveVfxRef.current || !targetEl) return;
       const rect = targetEl.getBoundingClientRect();
       if (rect.width <= 0 && rect.height <= 0) return;
@@ -978,50 +1344,39 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           kind: 'smear',
           x: rect.left + rect.width / 2,
           y: cy,
-          vx: dir * 65,
+          vx: dir * 70,
           vy: 0,
-          length: rect.width * 0.75,
-          thickness: 4,
+          length: rect.width * 0.78,
+          thickness: 4.2,
           angle: 0,
-          color: checked ? color : '#78716C',
+          invert: checked,
           age: 0,
-          life: 0.2,
+          life: 0.21,
         },
         {
-          kind: 'dust',
+          kind: 'cloud',
           x: landX,
           y: cy,
           vx: dir * 28,
-          vy: -16,
-          rStart: 2.2,
-          rEnd: 5.5,
-          color: '#E4E0D8',
-          alpha: 0.72,
+          vy: -15,
+          rStart: 2.3,
+          rEnd: 5.8,
+          lobes: 3,
+          rot: 0.4,
+          shade: 'white',
+          alpha: 0.82,
           age: 0,
-          life: 0.32,
-        },
-        {
-          kind: 'dust',
-          x: landX,
-          y: cy,
-          vx: dir * 24,
-          vy: 16,
-          rStart: 2,
-          rEnd: 5,
-          color: '#D6D1C7',
-          alpha: 0.68,
-          age: 0,
-          life: 0.32,
+          life: 0.34,
         },
         {
           kind: 'wedge',
           x: landX,
           y: cy,
           angle: checked ? -0.45 : Math.PI + 0.45,
-          speed: 76,
-          length: 7,
-          width: 1.5,
-          color: checked ? color : '#78716C',
+          speed: 78,
+          length: 7.2,
+          width: 1.6,
+          invert: false,
           age: 0,
           life: 0.22,
         },
@@ -1030,14 +1385,135 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           x: landX,
           y: cy,
           angle: checked ? 0.45 : Math.PI - 0.45,
-          speed: 76,
-          length: 7,
-          width: 1.5,
-          color: checked ? color : '#78716C',
+          speed: 78,
+          length: 7.2,
+          width: 1.6,
+          invert: true,
           age: 0,
           life: 0.22,
         },
       ];
+
+      if (checked) {
+        const pos = clampedSfxCoords(landX + 12, cy - 16);
+        items.push({
+          kind: 'sfx',
+          text: 'カチッ',
+          x: pos.x,
+          y: pos.y,
+          vx: 10,
+          vy: -10,
+          fontSize: 11,
+          tilt: -0.08,
+          age: 0,
+          life: 0.45,
+        });
+      }
+
+      enqueueParticles(items);
+    },
+    [enqueueParticles]
+  );
+
+  const emitDragTrailVfx = useCallback(
+    (x: number, y: number, deltaY = 0) => {
+      if (!effectiveVfxRef.current) return;
+      const trailDir = deltaY >= 0 ? -1 : 1;
+      const items: CanvasParticle[] = [
+        {
+          kind: 'cloud',
+          x: x + (Math.random() - 0.5) * 18,
+          y: y + trailDir * 10,
+          vx: (Math.random() - 0.5) * 26,
+          vy: trailDir * 24,
+          rStart: 2.6,
+          rEnd: 6.8,
+          lobes: 3,
+          rot: Math.random() * Math.PI,
+          shade: Math.random() > 0.45 ? 'white' : 'smoke',
+          alpha: 0.8,
+          age: 0,
+          life: 0.34,
+        },
+      ];
+      enqueueParticles(items);
+    },
+    [enqueueParticles]
+  );
+
+  const emitDragReleaseVfx = useCallback(
+    (x: number, y: number, snapped = false) => {
+      if (!effectiveVfxRef.current) return;
+      const items: CanvasParticle[] = [
+        {
+          kind: 'crescent',
+          x,
+          y,
+          radius: 16,
+          startAngle: -Math.PI * 0.75,
+          sweep: 1.9,
+          spinSpeed: 2.2,
+          thickness: 3.4,
+          invert: true,
+          age: 0,
+          life: 0.32,
+        },
+        {
+          kind: 'wedge',
+          x: x - 14,
+          y,
+          angle: Math.PI,
+          speed: 95,
+          length: 8.5,
+          width: 1.7,
+          invert: false,
+          age: 0,
+          life: 0.24,
+        },
+        {
+          kind: 'wedge',
+          x: x + 14,
+          y,
+          angle: 0,
+          speed: 95,
+          length: 8.5,
+          width: 1.7,
+          invert: false,
+          age: 0,
+          life: 0.24,
+        },
+        {
+          kind: 'cloud',
+          x,
+          y,
+          vx: 0,
+          vy: -12,
+          rStart: 3,
+          rEnd: 8.2,
+          lobes: 3,
+          rot: 0.5,
+          shade: 'white',
+          alpha: 0.84,
+          age: 0,
+          life: 0.38,
+        },
+      ];
+
+      if (snapped) {
+        const pos = clampedSfxCoords(x + 24, y - 16);
+        items.push({
+          kind: 'sfx',
+          text: 'カチッ',
+          x: pos.x,
+          y: pos.y,
+          vx: 10,
+          vy: -12,
+          fontSize: 12,
+          tilt: -0.08,
+          age: 0,
+          life: 0.48,
+        });
+      }
 
       enqueueParticles(items);
     },
@@ -1049,7 +1525,6 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
       if (typeof window === 'undefined') return;
 
       const variant: SakugaVfxVariant = options.variant || 'tick';
-      const color = options.color || '#16A34A';
 
       let x = options.x;
       let y = options.y;
@@ -1075,7 +1550,7 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
       }
 
       if (effectiveVfxRef.current) {
-        emitCheckboxBurst(x, y, color, variant === 'milestone');
+        emitCheckboxBurst(x, y, variant === 'milestone');
       }
 
       if (variant === 'milestone' || nextCombo >= 2) {
@@ -1096,11 +1571,10 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
           variant,
           title,
           subtitle,
-          color,
           comboCount: nextCombo,
         });
 
-        emitToastLandingVfx(color);
+        emitToastLandingVfx(variant === 'milestone');
 
         if (bannerTimerRef.current !== null) {
           window.clearTimeout(bannerTimerRef.current);
@@ -1128,11 +1602,13 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
         emitButtonBurstVfx,
         emitProgressSparkVfx,
         emitToggleSplashVfx,
+        emitDragTrailVfx,
+        emitDragReleaseVfx,
       }}
     >
       {children}
 
-      {/* Shared Viewport Sakuga Canvas & Floating Celebration Toast Layer */}
+      {/* Shared Viewport B&W Manga Canvas & Monochrome Floating Toast Layer */}
       {typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed inset-0 pointer-events-none z-[1000] overflow-hidden">
@@ -1146,20 +1622,13 @@ export const SakugaFeedbackProvider: React.FC<{ children: ReactNode }> = ({ chil
               <div className="fixed top-3 md:top-5 left-1/2 -translate-x-1/2 px-3 w-full max-w-sm flex justify-center pointer-events-none">
                 <div
                   key={banner.id}
-                  className="sakuga-banner pointer-events-auto flex items-center gap-2.5 pl-3 pr-2 py-2 rounded-2xl bg-[#181715] text-[#FFFDF9] border border-[#2E2C28] shadow-[0_12px_28px_-6px_rgba(24,23,21,0.32)] max-w-full"
+                  className="sakuga-banner pointer-events-auto flex items-center gap-2.5 pl-3 pr-2 py-2 rounded-2xl bg-[#181715] text-[#FFFDF9] border border-[#2E2C28] shadow-[0_12px_28px_-6px_rgba(24,23,21,0.34)] max-w-full"
                 >
-                  <span
-                    className="w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0"
-                    style={{
-                      backgroundColor:
-                        banner.variant === 'milestone' ? '#16A34A' : `${banner.color}30`,
-                      color: '#FFFDF9',
-                    }}
-                  >
+                  <span className="w-7 h-7 rounded-xl flex items-center justify-center flex-shrink-0 bg-[#FFFDF9] text-[#181715]">
                     {banner.variant === 'milestone' ? (
                       <Check size={14} strokeWidth={3} />
                     ) : (
-                      <Zap size={14} strokeWidth={2.4} />
+                      <Zap size={14} strokeWidth={2.5} />
                     )}
                   </span>
 
@@ -1209,6 +1678,8 @@ export const useSakugaFeedback = () => {
       emitButtonBurstVfx: () => {},
       emitProgressSparkVfx: () => {},
       emitToggleSplashVfx: () => {},
+      emitDragTrailVfx: () => {},
+      emitDragReleaseVfx: () => {},
     };
   }
   return ctx;

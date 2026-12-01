@@ -255,7 +255,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
       'button[type="submit"]'
     ) as HTMLElement | null;
-    emitButtonBurstVfx(submitBtn);
+    emitButtonBurstVfx(submitBtn, { major: true });
     const finalName = newPartName.trim() || `Part ${parts.length + 1}`;
     const newPart: LessonPart = {
       id: Math.random().toString(36).slice(2, 10),
@@ -1143,7 +1143,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   <button
                     type="submit"
                     onClick={(e) => {
-                      if (editTitleValue.trim()) emitButtonBurstVfx(e.currentTarget);
+                      if (editTitleValue.trim()) emitButtonBurstVfx(e.currentTarget, { major: true });
                     }}
                     disabled={!editTitleValue.trim()}
                     className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
@@ -1578,7 +1578,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     <button
                       type="submit"
                       onClick={(e) => {
-                        if (previewTelegramParts.length > 0) emitButtonBurstVfx(e.currentTarget);
+                        if (previewTelegramParts.length > 0) emitButtonBurstVfx(e.currentTarget, { major: true });
                       }}
                       disabled={previewTelegramParts.length === 0}
                       className="sakuga-pressable min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer whitespace-nowrap"
@@ -1693,7 +1693,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     <button
                       type="submit"
                       onClick={(e) => {
-                        if (partFormName.trim()) emitButtonBurstVfx(e.currentTarget);
+                        if (partFormName.trim()) emitButtonBurstVfx(e.currentTarget, { major: true });
                       }}
                       disabled={!partFormName.trim()}
                       className="sakuga-pressable min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"

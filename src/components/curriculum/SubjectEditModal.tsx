@@ -32,7 +32,7 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
       const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
         'button[type="submit"]'
       ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn);
+      emitButtonBurstVfx(submitBtn, { major: true });
       onAdd({ name: name.trim() });
     }
   };
@@ -222,7 +222,7 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
       const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
         'button[type="submit"]'
       ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn);
+      emitButtonBurstVfx(submitBtn, { major: true });
       onSave(subject.id, name.trim());
     }
   };

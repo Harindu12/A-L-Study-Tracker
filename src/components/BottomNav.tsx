@@ -96,7 +96,7 @@ export const DesktopNavRail: React.FC = () => {
         <button
           type="button"
           onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget);
+            emitButtonBurstVfx(e.currentTarget, { major: true });
             quickAdd.trigger();
           }}
           className="sakuga-pressable w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(24,23,21,0.08)]"
