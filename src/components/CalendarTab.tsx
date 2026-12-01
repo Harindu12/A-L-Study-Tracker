@@ -504,6 +504,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   onOpenMenu,
   onGripPointerDown,
 }) => {
+  const { playUiSound, triggerHaptic } = useSakugaFeedback();
   const isWatched = task.done;
   const prevWatchedRef = useRef(isWatched);
   const [justPopped, setJustPopped] = useState(false);
@@ -701,7 +702,11 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
             onToggle(task, e.currentTarget);
           }}
           className={`${
-            isCompact ? 'w-9 h-9 -mr-1.5' : 'w-10 h-10 -mr-2 -mt-1'
+            isCompact
+              ? safeVideoLink
+                ? 'w-9 h-6 -mr-1.5 -mt-0.5 self-start'
+                : 'w-9 h-9 -mr-1.5'
+              : 'w-10 h-10 -mr-2 -mt-1'
           } relative z-10 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
           aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
           title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
@@ -721,22 +726,43 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
         </button>
       )}
 
-      {/* Clean Invisible Corner Tap Zone to open linked Curriculum video */}
+      {/* Minimal one-line corner arc handle matching card corner radius to open linked Curriculum video */}
       {safeVideoLink && (
         <a
           href={safeVideoLink}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            playUiSound('tap');
+            triggerHaptic('light');
+          }}
           onPointerDown={(e) => e.stopPropagation()}
           aria-label={`Open video for ${task.title}`}
-          title="Tap corner to open video"
-          className={
-            isCompact
-              ? 'absolute inset-y-0 right-9 w-10 z-10 cursor-pointer'
-              : 'absolute bottom-0 right-0 w-12 top-9 z-10 cursor-pointer'
-          }
-        />
+          title="Open video link"
+          style={{
+            color: isWatched ? '#9C968D' : task.softPalette.accent,
+          }}
+          className={`group/handle absolute bottom-0 right-0 z-10 flex items-end justify-end rounded-br-[11px] cursor-pointer ${
+            isCompact ? 'w-7 h-[18px]' : 'w-9 h-7'
+          }`}
+        >
+          <svg
+            width={isCompact ? 16 : 18}
+            height={isCompact ? 16 : 18}
+            viewBox="0 0 18 18"
+            fill="none"
+            aria-hidden="true"
+            className="opacity-70 group-hover/handle:opacity-100 group-active/handle:scale-95 transition-all duration-150 origin-bottom-right"
+          >
+            <path
+              d="M 14.5 7 A 7.5 7.5 0 0 1 7 14.5"
+              stroke="currentColor"
+              strokeWidth={1.85}
+              strokeLinecap="round"
+            />
+          </svg>
+        </a>
       )}
     </div>
   );
