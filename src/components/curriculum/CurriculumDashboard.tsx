@@ -3,6 +3,8 @@ import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
 import { StatTile } from '../ui/StatTile';
 import { SakugaProgressBar } from '../ui/SakugaControls';
+import { RollingNumber, RollingRatio } from '../ui/MotionPrimitives';
+import { useSakugaFeedback } from '../../sakugaFeedback';
 import { ExamDateModal } from './ExamDateModal';
 import {
   AddSubjectModal,
@@ -41,6 +43,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onSelectSubject,
   onLongPressSubject,
 }) => {
+  const { triggerHaptic } = useSakugaFeedback();
   const metrics = calculateSubjectMetrics(subj, lessons);
   const isClean =
     metrics.totalPartsAdded > 0 && metrics.watchedPartsCount === metrics.totalPartsAdded;
@@ -66,11 +69,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
     clearTimer();
     timerRef.current = window.setTimeout(() => {
       isLongPressTriggered.current = true;
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try {
-          navigator.vibrate(40);
-        } catch (_) {}
-      }
+      triggerHaptic('longpress');
       onLongPressSubject(subj);
     }, 500);
   };
@@ -153,7 +152,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
         }
       }}
       title={`Tap to view ${subj.name} lessons`}
-      className="w-full bg-[#FFFDF9] hover:bg-[#FAF7F0] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)] transition-colors cursor-pointer group flex items-start gap-3.5 text-left select-none"
+      className="sakuga-pressable w-full bg-[#FFFDF9] hover:bg-[#FAF7F0] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)] transition-colors cursor-pointer group flex items-start gap-3.5 text-left select-none"
     >
       {/* Clean Subject Monogram Tile */}
       <div
@@ -211,9 +210,15 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
         <div className="mt-3.5">
           <div className="flex justify-between items-baseline mb-1.5 text-xs font-sans tabular-nums">
             <span className="text-[#78716C] font-medium">
-              {metrics.watchedPartsCount} / {metrics.totalPartsAdded} watched
+              <RollingRatio
+                numerator={metrics.watchedPartsCount}
+                denominator={metrics.totalPartsAdded}
+              />{' '}
+              watched
             </span>
-            <span className="font-bold text-[#181715]">{metrics.percentage}%</span>
+            <span className="font-bold text-[#181715]">
+              <RollingNumber value={metrics.percentage} suffix="%" />
+            </span>
           </div>
 
           <SakugaProgressBar percentage={metrics.percentage} color={accentColor} />
@@ -288,7 +293,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
               openOverlay('curriculum-exam-date');
             }
           }}
-          className="bg-[#FFFDF9] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between shadow-[0_1px_2px_rgba(24,23,21,0.03)] cursor-pointer transition-colors group"
+          className="sakuga-pressable bg-[#FFFDF9] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between shadow-[0_1px_2px_rgba(24,23,21,0.03)] cursor-pointer transition-colors group"
         >
           <div className="flex justify-between items-center text-[#78716C] mb-2.5">
             <Calendar size={17} strokeWidth={2} />

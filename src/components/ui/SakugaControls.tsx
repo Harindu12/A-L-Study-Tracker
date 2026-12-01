@@ -141,8 +141,8 @@ export function SakugaSegmentedControl<T extends string>({
     if (effectiveVfxEnabled) {
       setSmearing(true);
       window.setTimeout(() => setSmearing(false), 180);
-      emitTabLandingVfx(el, direction);
     }
+    emitTabLandingVfx(el, direction);
 
     onChange(optId);
   };
@@ -216,8 +216,8 @@ export const SakugaSwitch: React.FC<SakugaSwitchProps> = ({
     const nextChecked = !checked;
     if (effectiveVfxEnabled) {
       setFlipKey((k) => k + 1);
-      emitToggleSplashVfx(e.currentTarget, nextChecked, accentColor);
     }
+    emitToggleSplashVfx(e.currentTarget, nextChecked, accentColor);
     onToggle();
   };
 

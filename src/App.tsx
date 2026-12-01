@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CalendarTab } from './components/CalendarTab';
 import { StatsTab } from './components/StatsTab';
 import { RevisitTab } from './components/RevisitTab';
@@ -13,7 +14,7 @@ function AppContent() {
   const { tab, setTab, activeSubjectId, closeSubject } = useNavigation();
   const { subjects } = useStore();
   const quickAdd = useQuickAddAction();
-  const { emitButtonBurstVfx } = useSakugaFeedback();
+  const { emitButtonBurstVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
 
   const activeSubject =
     tab === 'lessons' && activeSubjectId
@@ -40,9 +41,13 @@ function AppContent() {
             {activeSubject && (
               <button
                 type="button"
-                onClick={closeSubject}
+                onClick={() => {
+                  playUiSound('tab');
+                  triggerHaptic('light');
+                  closeSubject();
+                }}
                 aria-label="Back to Curriculum"
-                className="w-9 h-9 -ml-1.5 rounded-xl flex items-center justify-center text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
+                className="sakuga-pressable w-9 h-9 -ml-1.5 rounded-xl flex items-center justify-center text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
               >
                 <ArrowLeft size={18} strokeWidth={2.3} />
               </button>
@@ -88,10 +93,20 @@ function AppContent() {
               </div>
             )}
 
-            {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
-            {tab === 'stats' && <StatsTab />}
-            {tab === 'revisit' && <RevisitTab />}
-            {tab === 'lessons' && <LessonsTab />}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={tab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
+                {tab === 'stats' && <StatsTab />}
+                {tab === 'revisit' && <RevisitTab />}
+                {tab === 'lessons' && <LessonsTab />}
+              </motion.div>
+            </AnimatePresence>
           </div>
         </main>
       </div>
@@ -104,11 +119,13 @@ function AppContent() {
 
 function App() {
   return (
-    <NavigationProvider>
-      <SakugaFeedbackProvider>
-        <AppContent />
-      </SakugaFeedbackProvider>
-    </NavigationProvider>
+    <MotionConfig reducedMotion="user">
+      <NavigationProvider>
+        <SakugaFeedbackProvider>
+          <AppContent />
+        </SakugaFeedbackProvider>
+      </NavigationProvider>
+    </MotionConfig>
   );
 }
 

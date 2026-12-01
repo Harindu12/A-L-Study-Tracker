@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useStore } from '../store';
 import { parseLocalDate, todayStr } from '../utils';
 import { StatTile } from './ui/StatTile';
@@ -33,7 +34,7 @@ function formatRelativeLabel(deltaDays: number): string {
 
 export const RevisitTab = () => {
   const { revisits, subjects, lessons, updateRevisit } = useStore();
-  const { triggerCompletionVfx } = useSakugaFeedback();
+  const { triggerCompletionVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
   const today = todayStr();
   const [activeView, setActiveView] = useState<'pending' | 'completed'>('pending');
 
@@ -201,7 +202,15 @@ export const RevisitTab = () => {
       </div>
 
       {/* Active View Body */}
-      {activeView === 'pending' ? (
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={activeView}
+          initial={{ opacity: 0, x: activeView === 'pending' ? -10 : 10 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: activeView === 'pending' ? 10 : -10 }}
+          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {activeView === 'pending' ? (
         totalPendingCount === 0 ? (
           <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl py-12 px-5 text-center shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
             <p className="font-sans font-semibold text-sm text-[#181715] m-0">
@@ -281,9 +290,13 @@ export const RevisitTab = () => {
               >
                 <button
                   type="button"
-                  onClick={() => updateRevisit(r.id, { done: false })}
+                  onClick={() => {
+                    playUiSound('tap');
+                    triggerHaptic('light');
+                    updateRevisit(r.id, { done: false });
+                  }}
                   aria-label={`Mark ${lesson?.name || 'revisit'} pending`}
-                  className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
+                  className="sakuga-pressable w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
                 >
                   <span className="w-5 h-5 rounded-full bg-[#16A34A] border border-[#16A34A] text-[#FFFFFF] flex items-center justify-center">
                     <Check size={11} strokeWidth={3} />
@@ -314,6 +327,8 @@ export const RevisitTab = () => {
           })}
         </section>
       )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 };

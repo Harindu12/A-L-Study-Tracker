@@ -1,9 +1,9 @@
 import React, { useState, useMemo } from 'react';
-import { createPortal } from 'react-dom';
 import { useStore } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
 import { SakugaProgressBar } from './ui/SakugaControls';
+import { RollingNumber, SpringModal } from './ui/MotionPrimitives';
 import { todayStr, mondayOf, addDays } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
 import {
@@ -400,7 +400,7 @@ export const StatsTab: React.FC = () => {
 
                   <div className="flex items-baseline gap-1 flex-shrink-0 tabular-nums">
                     <span className="font-sans text-2xl font-extrabold text-[#181715] tracking-tight leading-none">
-                      {sp.actualProgress}
+                      <RollingNumber value={sp.actualProgress} />
                     </span>
                     <span className="font-sans text-sm font-bold text-[#78716C] leading-none">
                       / {sp.weeklyTarget}
@@ -505,7 +505,7 @@ export const StatsTab: React.FC = () => {
                   </h3>
                   <div className="flex items-baseline gap-1 mt-1 tabular-nums">
                     <span className="font-sans text-3xl sm:text-[2.1rem] font-extrabold text-[#181715] tracking-tight leading-none">
-                      {sp.actualProgress}
+                      <RollingNumber value={sp.actualProgress} />
                     </span>
                     <span className="font-sans text-base sm:text-lg font-bold text-[#78716C] leading-none">
                       / {sp.weeklyTarget}
@@ -576,7 +576,7 @@ export const StatsTab: React.FC = () => {
                 </div>
                 <div className="flex items-baseline gap-1.5 tabular-nums">
                   <span className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none">
-                    {currentStreak}
+                    <RollingNumber value={currentStreak} />
                   </span>
                   <span className="font-sans text-sm sm:text-base font-semibold text-[#78716C] leading-none">
                     {currentStreak === 1 ? 'day' : 'days'}
@@ -593,7 +593,7 @@ export const StatsTab: React.FC = () => {
                 </div>
                 <div className="flex items-baseline justify-end gap-1.5 tabular-nums">
                   <span className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none">
-                    {weeklyTotalWatched}
+                    <RollingNumber value={weeklyTotalWatched} />
                   </span>
                   <span className="font-sans text-sm sm:text-base font-semibold text-[#78716C] leading-none">
                     {weeklyTotalWatched === 1 ? 'part' : 'parts'}
@@ -613,7 +613,7 @@ export const StatsTab: React.FC = () => {
             <div className="flex items-center justify-between gap-3 sm:gap-4">
               <div className="flex-shrink-0 min-w-[74px]">
                 <div className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none tabular-nums">
-                  {daysOnTarget}/7
+                  <RollingNumber value={daysOnTarget} />/7
                 </div>
                 <div className="text-xs font-sans font-medium text-[#78716C] mt-1.5 leading-tight">
                   Days on target
@@ -757,82 +757,77 @@ export const StatsTab: React.FC = () => {
       </section>
 
       {/* Target Override Modal */}
-      {editingSubject &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[999] bg-[#181715]/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
-            onClick={closeOverlay}
-          >
-            <div
-              className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xs p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl space-y-4 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="font-sans font-extrabold text-base text-[#181715] m-0">
-                  Override Weekly Target
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+      <SpringModal
+        isOpen={!!editingSubject}
+        onClose={closeOverlay}
+        panelClassName="bg-[#FFFDF9] border border-[#E4E0D8] rounded-t-3xl sm:rounded-3xl w-full sm:max-w-xs p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto"
+      >
+        {editingSubject && (
+          <>
+            <div className="flex items-center justify-between">
+              <h3 className="font-sans font-extrabold text-base text-[#181715] m-0">
+                Override Weekly Target
+              </h3>
+              <button
+                type="button"
+                onClick={closeOverlay}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
 
-              <div className="space-y-1.5">
-                <div className="text-xs font-sans text-[#57534E]">
-                  Subject: <strong className="text-[#181715]">{editingSubject.name}</strong>
-                </div>
-                <div className="text-xs font-sans text-[#78716C] leading-relaxed tabular-nums">
-                  Auto-calculated suggestion: <strong>{editingSubject.autoTarget} parts/week</strong>{' '}
-                  based on remaining parts ({weeksRemaining}w to exam).
-                </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-sans text-[#57534E]">
+                Subject: <strong className="text-[#181715]">{editingSubject.name}</strong>
               </div>
-
-              <div>
-                <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
-                  Target parts per week
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  value={targetInputValue}
-                  onChange={(e) => setTargetInputValue(e.target.value)}
-                  autoFocus
-                  className="w-full font-sans text-base font-bold px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] tabular-nums"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 pt-1">
-                {customTargets[editingSubject.id] !== undefined && (
-                  <button
-                    type="button"
-                    onClick={() => handleResetTarget(editingSubject.id)}
-                    className="flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-[#E4E0D8] text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF] font-sans font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <RotateCcw size={13} />
-                    <span>Reset Auto</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget, { major: true });
-                    handleSaveTarget();
-                  }}
-                  className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] cursor-pointer"
-                >
-                  Save Target
-                </button>
+              <div className="text-xs font-sans text-[#78716C] leading-relaxed tabular-nums">
+                Auto-calculated suggestion: <strong>{editingSubject.autoTarget} parts/week</strong>{' '}
+                based on remaining parts ({weeksRemaining}w to exam).
               </div>
             </div>
-          </div>,
-          document.body
+
+            <div>
+              <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
+                Target parts per week
+              </label>
+              <input
+                type="number"
+                min="1"
+                max="100"
+                value={targetInputValue}
+                onChange={(e) => setTargetInputValue(e.target.value)}
+                autoFocus
+                className="w-full font-sans text-base font-bold px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] tabular-nums"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              {customTargets[editingSubject.id] !== undefined && (
+                <button
+                  type="button"
+                  onClick={() => handleResetTarget(editingSubject.id)}
+                  className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-[#E4E0D8] text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF] font-sans font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset Auto</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  emitButtonBurstVfx(e.currentTarget, { major: true });
+                  handleSaveTarget();
+                }}
+                className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] cursor-pointer"
+              >
+                Save Target
+              </button>
+            </div>
+          </>
         )}
+      </SpringModal>
     </div>
   );
 };

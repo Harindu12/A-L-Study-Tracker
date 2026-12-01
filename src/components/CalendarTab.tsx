@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
 import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
 import { SakugaSegmentedControl, SakugaSwitch } from './ui/SakugaControls';
+import { SpringModal, SmoothAccordion, RollingNumber } from './ui/MotionPrimitives';
 import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
@@ -51,6 +51,7 @@ import {
   VolumeX,
   SlidersHorizontal,
   Zap,
+  Smartphone,
 } from 'lucide-react';
 
 interface CalendarTabProps {
@@ -227,6 +228,7 @@ function useLongPressTask(
   onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void,
   onLongPress: (task: AgendaTask) => void
 ) {
+  const { triggerHaptic } = useSakugaFeedback();
   const timerRef = React.useRef<number | null>(null);
   const isLongPressTriggered = React.useRef(false);
   const touchStartPos = React.useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -246,13 +248,7 @@ function useLongPressTask(
     clearTimer();
     timerRef.current = window.setTimeout(() => {
       isLongPressTriggered.current = true;
-      if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        try {
-          navigator.vibrate(40);
-        } catch {
-          // ignore
-        }
-      }
+      triggerHaptic('longpress');
       onLongPress(task);
     }, 500);
   };
@@ -789,7 +785,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     return Math.min(MAX_CARD_HEIGHT, base60Px + taperedExtra);
   };
 
-  const { emitDragTrailVfx, emitDragReleaseVfx } = useSakugaFeedback();
+  const { emitDragTrailVfx, emitDragReleaseVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef<boolean>(false);
 
@@ -1040,6 +1036,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
     };
     let lastDragPuffAt = 0;
     let lastDragTop = placedItem.topPx;
+    let prevSnapKey: string | null = null;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const currentRect = containerEl.getBoundingClientRect();
@@ -1109,6 +1106,17 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
         const snapped = Math.round(rawMin / 15) * 15;
         targetMinutes = Math.max(minMinutes, Math.min(maxMinutes, snapped));
       }
+
+      const nextSnapKey = snapTaskId
+        ? `snap:${snapTaskId}`
+        : swapTaskId
+        ? `swap:${swapTaskId}`
+        : null;
+      if (nextSnapKey && nextSnapKey !== prevSnapKey) {
+        playUiSound('snap');
+        triggerHaptic('snap');
+      }
+      prevSnapKey = nextSnapKey;
 
       const dragDeltaY = displayTopPx - lastDragTop;
       const nowPerf = performance.now();
@@ -1416,6 +1424,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     toggleSound,
     vfxEnabled,
     toggleVfx,
+    hapticsEnabled,
+    toggleHaptics,
+    playUiSound,
+    triggerHaptic,
     triggerCompletionVfx,
     emitButtonBurstVfx,
   } = useSakugaFeedback();
@@ -1488,6 +1500,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
   const handlePrevMonth = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    playUiSound('tab');
+    triggerHaptic('light');
     if (viewingMonth === 0) {
       setViewingMonth(11);
       setViewingYear((prev) => prev - 1);
@@ -1498,6 +1512,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
   const handleNextMonth = (e?: React.MouseEvent) => {
     e?.stopPropagation();
+    playUiSound('tab');
+    triggerHaptic('light');
     if (viewingMonth === 11) {
       setViewingMonth(0);
       setViewingYear((prev) => prev + 1);
@@ -1507,6 +1523,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   };
 
   const handleToggleMonthGrid = () => {
+    playUiSound(isMonthGridExpanded ? 'close' : 'open');
+    triggerHaptic('light');
     if (!isMonthGridExpanded) {
       const d = new Date(selectedDate.replace(/-/g, '/'));
       if (!isNaN(d.getFullYear())) {
@@ -1593,6 +1611,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   }, [viewingYear, viewingMonth, selectedDate, today, dailyEntries, revisits]);
 
   const handleSelectCalendarDate = (dateStr: string) => {
+    playUiSound('tab');
+    triggerHaptic('light');
     setSelectedDate(dateStr);
     const d = new Date(dateStr.replace(/-/g, '/'));
     if (!isNaN(d.getFullYear())) {
@@ -1610,6 +1630,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   };
 
   const handleShiftWeek = (daysDelta: number) => {
+    playUiSound('tab');
+    triggerHaptic('light');
     const baseDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
     const nextDate = addDays(baseDate, daysDelta);
     setSelectedDate(nextDate);
@@ -1671,6 +1693,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     isActionMenuOpen || isEditModalOpen || isDeleteConfirmOpen
       ? (overlayData as AgendaTask | null)
       : null;
+  const lastActionTaskRef = useRef<AgendaTask | null>(actionTask);
+  if (actionTask) lastActionTaskRef.current = actionTask;
+  const modalActionTask = actionTask || lastActionTaskRef.current;
 
   const [editTaskTitle, setEditTaskTitle] = useState('');
   const [editTaskDetail, setEditTaskDetail] = useState('');
@@ -1990,6 +2015,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
   const handleConfirmDelete = () => {
     if (!actionTask) return;
+    playUiSound('delete');
+    triggerHaptic('warning');
     const targetDate = actionTask.date;
     const baseEntry = dailyEntries[targetDate];
     if (!baseEntry) {
@@ -2193,6 +2220,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           color: task.accentColor,
           variant: 'tick',
         });
+      } else {
+        playUiSound('tap');
+        triggerHaptic('light');
       }
       return;
     }
@@ -2270,6 +2300,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           variant: 'tick',
         });
       }
+    } else {
+      playUiSound('tap');
+      triggerHaptic('light');
     }
   };
 
@@ -2355,6 +2388,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const handleDismissCarryOver = (task: AgendaTask) => {
     const pastEntry = dailyEntries[task.date];
     if (!pastEntry) return;
+    playUiSound('delete');
+    triggerHaptic('warning');
     if (task.source === 'hour') {
       updateEntryForDate(task.date, {
         hours: (pastEntry.hours || []).filter((h) => h.id !== task.originalId),
@@ -2722,7 +2757,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           <button
             type="button"
             onClick={handlePrevMonth}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+            className="sakuga-pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
             aria-label="Previous month"
           >
             <ChevronLeft size={16} />
@@ -2730,7 +2765,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           <button
             type="button"
             onClick={handleNextMonth}
-            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+            className="sakuga-pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
             aria-label="Next month"
           >
             <ChevronRight size={16} />
@@ -2752,7 +2787,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             <button
               type="button"
               onClick={() => handleSelectCalendarDate(cell.dateStr)}
-              className={`w-8 h-8 rounded-full flex flex-col items-center justify-center text-xs font-sans transition-colors cursor-pointer relative select-none ${
+              className={`sakuga-pressable w-8 h-8 rounded-full flex flex-col items-center justify-center text-xs font-sans transition-colors cursor-pointer relative select-none ${
                 cell.isSelected
                   ? 'bg-[#181715] text-[#FFFDF9] font-bold'
                   : cell.isToday
@@ -3001,8 +3036,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <span className="hidden sm:inline">{formattedHeaderDateLong}</span>
             </div>
             <div className="text-[11px] sm:text-xs font-sans text-[#78716C] tabular-nums mt-0.5">
-              {tasksTotalCount > 0 ? `${tasksCompletedCount}/${tasksTotalCount} done · ` : ''}
-              {streak}d streak
+              {tasksTotalCount > 0 ? (
+                <>
+                  <RollingNumber value={tasksCompletedCount} />/
+                  <RollingNumber value={tasksTotalCount} /> done ·{' '}
+                </>
+              ) : null}
+              <RollingNumber value={streak} suffix="d streak" />
             </div>
           </div>
 
@@ -3033,8 +3073,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             <div className="hidden lg:flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => (isSearchOpen ? closeOverlay() : openOverlay('calendar-search'))}
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                onClick={() => {
+                  playUiSound(isSearchOpen ? 'close' : 'open');
+                  triggerHaptic('light');
+                  if (isSearchOpen) closeOverlay();
+                  else openOverlay('calendar-search');
+                }}
+                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isSearchOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3047,8 +3092,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
               <button
                 type="button"
-                onClick={() => openOverlay('calendar-notes')}
-                className="w-9 h-9 rounded-xl border bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
+                onClick={() => {
+                  triggerHaptic('light');
+                  openOverlay('calendar-notes');
+                }}
+                className="sakuga-pressable w-9 h-9 rounded-xl border bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
                 title="Daily Reflections"
                 aria-label="Daily Reflections"
               >
@@ -3057,8 +3105,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
               <button
                 type="button"
-                onClick={() => openOverlay('calendar-backup')}
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                onClick={() => {
+                  triggerHaptic('light');
+                  openOverlay('calendar-backup');
+                }}
+                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isBackupModalOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3071,8 +3122,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
               <button
                 type="button"
-                onClick={() => openOverlay('calendar-tools')}
-                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                onClick={() => {
+                  triggerHaptic('light');
+                  openOverlay('calendar-tools');
+                }}
+                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isToolsMenuOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3087,8 +3141,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             {/* Mobile / Tablet Overflow Tools Button */}
             <button
               type="button"
-              onClick={() => openOverlay('calendar-tools')}
-              className={`lg:hidden w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+              onClick={() => {
+                triggerHaptic('light');
+                openOverlay('calendar-tools');
+              }}
+              className={`sakuga-pressable lg:hidden w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                 isToolsMenuOpen || isSearchOpen || isBackupModalOpen
                   ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                   : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3102,7 +3159,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         </div>
 
         {/* Collapsible Search Input */}
-        {isSearchOpen && (
+        <SmoothAccordion isOpen={isSearchOpen}>
           <div className="flex items-center gap-2 bg-[#FFFDF9] border border-[#E4E0D8] focus-within:border-[#181715] rounded-xl px-3.5 py-2 transition-colors">
             <Search size={15} className="text-[#78716C] flex-shrink-0" />
             <input
@@ -3122,7 +3179,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <X size={14} />
             </button>
           </div>
-        )}
+        </SmoothAccordion>
 
         {/* Unified Week Strip Card with Month Toggle & Week Steppers */}
         <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl shadow-[0_1px_2px_rgba(24,23,21,0.03)] overflow-hidden">
@@ -3163,7 +3220,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <button
                 type="button"
                 onClick={() => handleShiftWeek(-7)}
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+                className="sakuga-pressable w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                 aria-label="Previous week"
                 title="Previous week"
               >
@@ -3172,7 +3229,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               <button
                 type="button"
                 onClick={() => handleShiftWeek(7)}
-                className="w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+                className="sakuga-pressable w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                 aria-label="Next week"
                 title="Next week"
               >
@@ -3187,7 +3244,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 key={day.dateStr}
                 type="button"
                 onClick={() => handleSelectCalendarDate(day.dateStr)}
-                className={`min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none ${
+                className={`sakuga-pressable min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none ${
                   day.isSelected
                     ? 'bg-[#181715] text-[#FFFDF9]'
                     : day.isToday
@@ -3222,12 +3279,15 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
       {/* Responsive 2-Column Workspace Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
-        {/* Left Column: Month Picker + Desktop Reflections Preview */}
-        <div
-          className={`${
-            isMonthGridExpanded ? 'flex' : 'hidden lg:flex'
-          } lg:col-span-5 xl:col-span-4 flex-col gap-4`}
-        >
+        {/* Mobile Collapsible Month Picker */}
+        <div className="lg:hidden">
+          <SmoothAccordion isOpen={isMonthGridExpanded}>
+            {monthCalendarCard}
+          </SmoothAccordion>
+        </div>
+
+        {/* Left Column: Desktop Month Picker + Reflections Preview */}
+        <div className="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col gap-4">
           {monthCalendarCard}
 
           {/* Desktop Reflections Card */}
@@ -3317,7 +3377,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     </h2>
                     {tasksTotalCount > 0 && (
                       <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
-                        {tasksCompletedCount}/{tasksTotalCount}
+                        <RollingNumber value={tasksCompletedCount} />/
+                        <RollingNumber value={tasksTotalCount} />
                       </span>
                     )}
                   </div>
@@ -3367,7 +3428,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </h2>
                 {tasksTotalCount > 0 && (
                   <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
-                    {tasksCompletedCount}/{tasksTotalCount}
+                    <RollingNumber value={tasksCompletedCount} />/
+                    <RollingNumber value={tasksTotalCount} />
                   </span>
                 )}
               </div>
@@ -3388,349 +3450,349 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       </div>
 
       {/* Today Tools & Effects Preferences Sheet */}
-      {isToolsMenuOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 bg-[#181715]/45 backdrop-blur-xs z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+      <SpringModal
+        isOpen={isToolsMenuOpen}
+        onClose={closeOverlay}
+        panelClassName="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-sm p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 max-h-[90dvh] overflow-y-auto"
+      >
+        <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#EFECE6]">
+          <div>
+            <h3 className="font-sans text-base font-extrabold text-[#181715] m-0">
+              Today Tools
+            </h3>
+            <p className="text-xs font-sans text-[#78716C] m-0 mt-0.5">
+              Effects, sound &amp; agenda utilities
+            </p>
+          </div>
+          <button
+            type="button"
             onClick={closeOverlay}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+            aria-label="Close"
           >
-            <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-sm p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between pb-3 mb-3 border-b border-[#EFECE6]">
-                <div>
-                  <h3 className="font-sans text-base font-extrabold text-[#181715] m-0">
-                    Today Tools
-                  </h3>
-                  <p className="text-xs font-sans text-[#78716C] m-0 mt-0.5">
-                    Effects, sound &amp; agenda utilities
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+            <X size={18} />
+          </button>
+        </div>
 
-              <div className="flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => openOverlay('calendar-search')}
-                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    <Search size={16} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">Search Tasks</div>
-                    <div className="text-xs font-sans text-[#78716C]">
-                      Filter today&apos;s agenda by title or subject
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openOverlay('calendar-notes')}
-                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    <PenTool size={16} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">
-                      Daily Reflections
-                    </div>
-                    <div className="text-xs font-sans text-[#78716C] truncate">
-                      {currentTargetEntry.teachback || currentTargetEntry.notes
-                        ? currentTargetEntry.teachback || currentTargetEntry.notes
-                        : 'Teach-back summary & mistake log'}
-                    </div>
-                  </div>
-                </button>
-
-                <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    <Zap size={16} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">
-                      Sakuga VFX
-                    </div>
-                    <div className="text-xs font-sans text-[#78716C]">
-                      {vfxEnabled
-                        ? 'On · B&W manga ink bursts, clouds & SFX'
-                        : 'Off · Clean reduced visual motion'}
-                    </div>
-                  </div>
-                  <SakugaSwitch
-                    checked={vfxEnabled}
-                    onToggle={toggleVfx}
-                    ariaLabel="Toggle Sakuga VFX"
-                  />
-                </div>
-
-                <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">
-                      Completion Chimes
-                    </div>
-                    <div className="text-xs font-sans text-[#78716C]">
-                      {soundEnabled ? 'On · Plays soft chimes on completion' : 'Muted · Visual feedback only'}
-                    </div>
-                  </div>
-                  <SakugaSwitch
-                    checked={soundEnabled}
-                    onToggle={toggleSound}
-                    ariaLabel="Toggle completion chimes"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    handleToggleMonthGrid();
-                    closeOverlay();
-                  }}
-                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    <ChevronDown
-                      size={16}
-                      className={isMonthGridExpanded ? 'rotate-180' : ''}
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">
-                      {isMonthGridExpanded ? 'Hide Month Calendar' : 'Show Month Calendar'}
-                    </div>
-                    <div className="text-xs font-sans text-[#78716C]">
-                      Jump to any day in {viewingMonthName} {viewingYear}
-                    </div>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => openOverlay('calendar-backup')}
-                  className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-                    <Download size={16} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-sans font-bold text-sm text-[#181715]">
-                      Backup &amp; Restore
-                    </div>
-                    <div className="text-xs font-sans text-[#78716C]">
-                      Export or restore your study data (.json)
-                    </div>
-                  </div>
-                </button>
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              playUiSound('tap');
+              triggerHaptic('light');
+              openOverlay('calendar-search');
+            }}
+            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <Search size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">Search Tasks</div>
+              <div className="text-xs font-sans text-[#78716C]">
+                Filter today&apos;s agenda by title or subject
               </div>
             </div>
-          </div>,
-          document.body
-        )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              openOverlay('calendar-notes');
+            }}
+            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <PenTool size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                Daily Reflections
+              </div>
+              <div className="text-xs font-sans text-[#78716C] truncate">
+                {currentTargetEntry.teachback || currentTargetEntry.notes
+                  ? currentTargetEntry.teachback || currentTargetEntry.notes
+                  : 'Teach-back summary & mistake log'}
+              </div>
+            </div>
+          </button>
+
+          <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <Zap size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                Sakuga VFX
+              </div>
+              <div className="text-xs font-sans text-[#78716C]">
+                {vfxEnabled
+                  ? 'On · B&W manga ink bursts, clouds & SFX'
+                  : 'Off · Clean reduced visual motion'}
+              </div>
+            </div>
+            <SakugaSwitch
+              checked={vfxEnabled}
+              onToggle={toggleVfx}
+              ariaLabel="Toggle Sakuga VFX"
+            />
+          </div>
+
+          <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                Sound Effects
+              </div>
+              <div className="text-xs font-sans text-[#78716C]">
+                {soundEnabled
+                  ? 'On · Marimba chimes & tactile clicks'
+                  : 'Muted · Visual & haptic feedback only'}
+              </div>
+            </div>
+            <SakugaSwitch
+              checked={soundEnabled}
+              onToggle={toggleSound}
+              ariaLabel="Toggle sound effects"
+            />
+          </div>
+
+          <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <Smartphone size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                Haptic Vibrations
+              </div>
+              <div className="text-xs font-sans text-[#78716C]">
+                {hapticsEnabled
+                  ? 'On · Tactile taps, snaps & completions'
+                  : 'Off · No device vibration'}
+              </div>
+            </div>
+            <SakugaSwitch
+              checked={hapticsEnabled}
+              onToggle={toggleHaptics}
+              ariaLabel="Toggle haptic vibrations"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              handleToggleMonthGrid();
+              closeOverlay();
+            }}
+            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <ChevronDown
+                size={16}
+                className={isMonthGridExpanded ? 'rotate-180' : ''}
+              />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                {isMonthGridExpanded ? 'Hide Month Calendar' : 'Show Month Calendar'}
+              </div>
+              <div className="text-xs font-sans text-[#78716C]">
+                Jump to any day in {viewingMonthName} {viewingYear}
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic('light');
+              openOverlay('calendar-backup');
+            }}
+            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
+              <Download size={16} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="font-sans font-bold text-sm text-[#181715]">
+                Backup &amp; Restore
+              </div>
+              <div className="text-xs font-sans text-[#78716C]">
+                Export or restore your study data (.json)
+              </div>
+            </div>
+          </button>
+        </div>
+      </SpringModal>
 
       {/* Backup & Restore Modal */}
-      {isBackupModalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 bg-[#181715]/45 backdrop-blur-xs z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+      <SpringModal
+        isOpen={isBackupModalOpen}
+        onClose={closeOverlay}
+        panelClassName="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 flex flex-col max-h-[90dvh] overflow-y-auto"
+      >
+        <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+          <div>
+            <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
+              Backup &amp; Restore
+            </h3>
+            <p className="text-xs font-sans text-[#78716C] mt-0.5 m-0">
+              Save a copy of your study data or restore from a file
+            </p>
+          </div>
+          <button
+            type="button"
             onClick={closeOverlay}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+            aria-label="Close"
           >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="space-y-4">
+          {/* Current Stored Data Snapshot */}
+          <div className="bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
+            <span className="text-xs font-sans font-semibold text-[#57534E]">
+              Stored on this device
+            </span>
+            <span className="text-xs font-sans font-bold text-[#181715] tabular-nums">
+              {subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'} ·{' '}
+              {lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'} ·{' '}
+              {Object.keys(dailyEntries).length}d logged
+            </span>
+          </div>
+
+          {backupNotice && (
             <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
+              role="status"
+              className={`rounded-xl border px-3.5 py-2.5 flex items-start gap-2 text-xs font-sans ${
+                backupNotice.type === 'success'
+                  ? 'bg-[#EEF6F2] border-[#CFE3D8] text-[#2B634B]'
+                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+              }`}
             >
-              <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
-                <div>
-                  <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
-                    Backup &amp; Restore
-                  </h3>
-                  <p className="text-xs font-sans text-[#78716C] mt-0.5 m-0">
-                    Save a copy of your study data or restore from a file
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                {/* Current Stored Data Snapshot */}
-                <div className="bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-4 py-3 flex items-center justify-between gap-3">
-                  <span className="text-xs font-sans font-semibold text-[#57534E]">
-                    Stored on this device
-                  </span>
-                  <span className="text-xs font-sans font-bold text-[#181715] tabular-nums">
-                    {subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'} ·{' '}
-                    {lessons.length} {lessons.length === 1 ? 'lesson' : 'lessons'} ·{' '}
-                    {Object.keys(dailyEntries).length}d logged
-                  </span>
-                </div>
-
-                {backupNotice && (
-                  <div
-                    role="status"
-                    className={`rounded-xl border px-3.5 py-2.5 flex items-start gap-2 text-xs font-sans ${
-                      backupNotice.type === 'success'
-                        ? 'bg-[#EEF6F2] border-[#CFE3D8] text-[#2B634B]'
-                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
-                    }`}
-                  >
-                    {backupNotice.type === 'success' ? (
-                      <Check size={15} strokeWidth={2.5} className="mt-0.5 flex-shrink-0" />
-                    ) : (
-                      <AlertCircle size={15} strokeWidth={2.2} className="mt-0.5 flex-shrink-0" />
-                    )}
-                    <span className="font-medium leading-snug">{backupNotice.message}</span>
-                  </div>
-                )}
-
-                <div className="flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      emitButtonBurstVfx(e.currentTarget, { major: true });
-                      handleDownloadBackup();
-                    }}
-                    className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <Download size={16} />
-                    <span>Download Backup (.json)</span>
-                  </button>
-
-                  <input
-                    ref={backupFileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    onChange={handleRestoreBackupFile}
-                    className="hidden"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      emitButtonBurstVfx(e.currentTarget, { major: true });
-                      backupFileInputRef.current?.click();
-                    }}
-                    className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Upload size={16} />
-                    <span>Restore from File (.json)</span>
-                  </button>
-                </div>
-
-                <p className="text-[11px] font-sans text-[#78716C] leading-relaxed m-0">
-                  Restoring replaces current subjects, lessons, schedules, and revisits with the contents of your backup file.
-                </p>
-              </div>
+              {backupNotice.type === 'success' ? (
+                <Check size={15} strokeWidth={2.5} className="mt-0.5 flex-shrink-0" />
+              ) : (
+                <AlertCircle size={15} strokeWidth={2.2} className="mt-0.5 flex-shrink-0" />
+              )}
+              <span className="font-medium leading-snug">{backupNotice.message}</span>
             </div>
-          </div>,
-          document.body
-        )}
+          )}
+
+          <div className="flex flex-col gap-2.5">
+            <button
+              type="button"
+              onClick={(e) => {
+                emitButtonBurstVfx(e.currentTarget, { major: true });
+                handleDownloadBackup();
+              }}
+              className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Download size={16} />
+              <span>Download Backup (.json)</span>
+            </button>
+
+            <input
+              ref={backupFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleRestoreBackupFile}
+              className="hidden"
+            />
+
+            <button
+              type="button"
+              onClick={(e) => {
+                emitButtonBurstVfx(e.currentTarget, { major: true });
+                backupFileInputRef.current?.click();
+              }}
+              className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Upload size={16} />
+              <span>Restore from File (.json)</span>
+            </button>
+          </div>
+
+          <p className="text-[11px] font-sans text-[#78716C] leading-relaxed m-0">
+            Restoring replaces current subjects, lessons, schedules, and revisits with the contents of your backup file.
+          </p>
+        </div>
+      </SpringModal>
 
       {/* Daily Reflections Modal */}
-      {isNotesModalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 bg-[#181715]/45 backdrop-blur-xs z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
+      <SpringModal
+        isOpen={isNotesModalOpen}
+        onClose={closeOverlay}
+        panelClassName="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 flex flex-col max-h-[90dvh] overflow-y-auto"
+      >
+        <div className="flex justify-between items-center mb-4">
+          <div className="flex items-center gap-2">
+            <PenTool size={17} className="text-[#181715]" />
+            <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
+              Daily Reflections
+            </h3>
+          </div>
+          <button
+            type="button"
             onClick={closeOverlay}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
+            aria-label="Close"
           >
-            <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 flex flex-col max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                  <PenTool size={17} className="text-[#181715]" />
-                  <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
-                    Daily Reflections
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+            <X size={18} />
+          </button>
+        </div>
 
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
-                    Teach-back Summary
-                  </label>
-                  <textarea
-                    value={currentTargetEntry.teachback || ''}
-                    onChange={(e) => updateEntryForDate(activeTargetDate, { teachback: e.target.value })}
-                    placeholder="Explain today's core concept in your own words (Feynman technique)..."
-                    rows={4}
-                    className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl p-3 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none resize-none text-[#181715]"
-                  />
-                </div>
+        <div className="space-y-4">
+          <div>
+            <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
+              Teach-back Summary
+            </label>
+            <textarea
+              value={currentTargetEntry.teachback || ''}
+              onChange={(e) => updateEntryForDate(activeTargetDate, { teachback: e.target.value })}
+              placeholder="Explain today's core concept in your own words (Feynman technique)..."
+              rows={4}
+              className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl p-3 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none resize-none text-[#181715]"
+            />
+          </div>
 
-                <div>
-                  <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
-                    Personal Notes / Mistake Log
-                  </label>
-                  <textarea
-                    value={currentTargetEntry.notes || ''}
-                    onChange={(e) => updateEntryForDate(activeTargetDate, { notes: e.target.value })}
-                    placeholder="What went well? What needs more attention tomorrow?"
-                    rows={3}
-                    className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl p-3 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none resize-none text-[#181715]"
-                  />
-                </div>
-              </div>
+          <div>
+            <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
+              Personal Notes / Mistake Log
+            </label>
+            <textarea
+              value={currentTargetEntry.notes || ''}
+              onChange={(e) => updateEntryForDate(activeTargetDate, { notes: e.target.value })}
+              placeholder="What went well? What needs more attention tomorrow?"
+              rows={3}
+              className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl p-3 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none resize-none text-[#181715]"
+            />
+          </div>
+        </div>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  emitButtonBurstVfx(e.currentTarget, { major: true });
-                  closeOverlay();
-                }}
-                className="sakuga-pressable mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>,
-          document.body
-        )}
+        <button
+          type="button"
+          onClick={(e) => {
+            emitButtonBurstVfx(e.currentTarget, { major: true });
+            closeOverlay();
+          }}
+          className="sakuga-pressable mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] cursor-pointer"
+        >
+          Done
+        </button>
+      </SpringModal>
 
       {/* Add Task / Subject Log Modal */}
-      {isAddModalOpen &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 bg-[#181715]/45 backdrop-blur-xs z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
-            onClick={closeOverlay}
-          >
-            <div
-              className="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
+      <SpringModal
+        isOpen={isAddModalOpen}
+        onClose={closeOverlay}
+        panelClassName="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 max-h-[90dvh] overflow-y-auto"
+      >
               <div className="flex justify-between items-center mb-4">
                 <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
                   Add to Agenda
@@ -4187,195 +4249,47 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </button>
                 </div>
               </form>
-            </div>
-          </div>,
-          document.body
-        )}
+      </SpringModal>
 
       {/* Task Action Sheet Modal */}
-      {isActionMenuOpen &&
-        actionTask &&
-        typeof document !== 'undefined' &&
-        (() => {
-          const liveActionTask = displayedTasks.find((t) => t.id === actionTask.id) || actionTask;
+      <SpringModal
+        isOpen={isActionMenuOpen && !!actionTask}
+        onClose={closeOverlay}
+        panelClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] max-h-[90dvh] overflow-y-auto"
+      >
+        {(() => {
+          if (!modalActionTask) return null;
+          const liveActionTask =
+            displayedTasks.find((t) => t.id === modalActionTask.id) || modalActionTask;
           const isWatched = liveActionTask.done;
           const safeActionVideoLink = isValidHttpUrl(liveActionTask.videoLink)
             ? liveActionTask.videoLink!.trim()
             : '';
 
-          return createPortal(
-            <div
-              className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-              onClick={closeOverlay}
-            >
-              <div
-                className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
-                  <div className="flex items-center gap-2.5 min-w-0 pr-2">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border"
-                      style={{
-                        backgroundColor: liveActionTask.softPalette.bg,
-                        borderColor: liveActionTask.softPalette.border,
-                        color: liveActionTask.softPalette.accent,
-                      }}
-                    >
-                      {renderTaskSubjectIcon(liveActionTask, 16)}
-                    </div>
-                    <div className="min-w-0">
-                      <h3 className="font-sans text-sm sm:text-base font-bold text-[#181715] truncate m-0">
-                        {liveActionTask.title}
-                      </h3>
-                      <p className="text-xs font-sans text-[#78716C] m-0 truncate tabular-nums">
-                        {liveActionTask.subjectLabel}
-                        {liveActionTask.timeRangeLabel ? ` · ${liveActionTask.timeRangeLabel}` : ''}
-                        {liveActionTask.duration ? ` · ${liveActionTask.duration}` : ''}
-                      </p>
-                    </div>
+          return (
+            <>
+              <div className="flex justify-between items-center pb-3 mb-4 border-b border-[#EFECE6]">
+                <div className="flex items-center gap-2.5 min-w-0 pr-2">
+                  <div
+                    className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border"
+                    style={{
+                      backgroundColor: liveActionTask.softPalette.bg,
+                      borderColor: liveActionTask.softPalette.border,
+                      color: liveActionTask.softPalette.accent,
+                    }}
+                  >
+                    {renderTaskSubjectIcon(liveActionTask, 16)}
                   </div>
-                  <button
-                    type="button"
-                    onClick={closeOverlay}
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
-                    aria-label="Close"
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  {/* Quick Toggle: Watched / Done (hidden for auto-completing Break cards) */}
-                  {!liveActionTask.isBreak && (
-                    <button
-                      type="button"
-                      onClick={(e) => handleToggleTask(liveActionTask, e.currentTarget)}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
-                        style={{
-                          backgroundColor: isWatched ? liveActionTask.softPalette.accent : '#F6F4EF',
-                          borderColor: isWatched ? liveActionTask.softPalette.accent : '#E4E0D8',
-                          color: isWatched ? '#FFFDF9' : '#78716C',
-                        }}
-                      >
-                        <Check size={16} strokeWidth={2.5} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-sans font-bold text-sm text-[#181715]">
-                          {liveActionTask.source === 'subject'
-                            ? isWatched
-                              ? 'Watched'
-                              : 'Mark as Watched'
-                            : isWatched
-                            ? 'Completed'
-                            : 'Mark as Done'}
-                        </div>
-                        <div className="text-xs font-sans text-[#78716C]">
-                          {isWatched ? 'Tap to mark incomplete' : 'Tap to complete this task'}
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {safeActionVideoLink && (
-                    <a
-                      href={safeActionVideoLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={() => closeOverlay()}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
-                    >
-                      <div
-                        className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
-                        style={{
-                          backgroundColor: liveActionTask.softPalette.bg,
-                          borderColor: liveActionTask.softPalette.border,
-                          color: liveActionTask.softPalette.accent,
-                        }}
-                      >
-                        <Play size={16} className="fill-current ml-0.5" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-sans font-bold text-sm text-[#181715]">Open Video</div>
-                        <div className="text-xs font-sans text-[#78716C]">
-                          Watch lesson part in a new tab
-                        </div>
-                      </div>
-                    </a>
-                  )}
-
-                  {liveActionTask.source !== 'revisit' && (
-                    <button
-                      type="button"
-                      onClick={handleOpenEditModal}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
-                        <Pencil size={16} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-sans font-bold text-sm text-[#181715]">Edit</div>
-                        <div className="text-xs font-sans text-[#78716C]">
-                          Modify time, duration, or details
-                        </div>
-                      </div>
-                    </button>
-                  )}
-
-                  {liveActionTask.source !== 'revisit' && (
-                    <button
-                      type="button"
-                      onClick={() => openOverlay('calendar-task-delete', liveActionTask)}
-                      className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-[#FFFDF9] transition-colors">
-                        <Trash2 size={16} />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="font-sans font-bold text-sm text-[#DC2626]">Delete</div>
-                        <div className="text-xs font-sans text-[#DC2626]/80">
-                          Remove from agenda
-                        </div>
-                      </div>
-                    </button>
-                  )}
-                </div>
-
-                <div className="mt-4 pt-2 border-t border-[#EFECE6]">
-                  <button
-                    type="button"
-                    onClick={closeOverlay}
-                    className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            </div>,
-            document.body
-          );
-        })()}
-
-      {/* Edit Task Modal */}
-      {isEditModalOpen &&
-        actionTask &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-            onClick={closeOverlay}
-          >
-            <div
-              className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex justify-between items-center mb-4">
-                <div className="flex items-center gap-2">
-                  <Pencil size={18} className="text-[#181715]" />
-                  <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Task</h3>
+                  <div className="min-w-0">
+                    <h3 className="font-sans text-sm sm:text-base font-bold text-[#181715] truncate m-0">
+                      {liveActionTask.title}
+                    </h3>
+                    <p className="text-xs font-sans text-[#78716C] m-0 truncate tabular-nums">
+                      {liveActionTask.subjectLabel}
+                      {liveActionTask.timeRangeLabel ? ` · ${liveActionTask.timeRangeLabel}` : ''}
+                      {liveActionTask.duration ? ` · ${liveActionTask.duration}` : ''}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -4387,8 +4301,156 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </button>
               </div>
 
-              <form onSubmit={handleSaveEditTask} className="space-y-3.5">
-                {actionTask.source === 'subject' ? (
+              <div className="flex flex-col gap-2">
+                {/* Quick Toggle: Watched / Done (hidden for auto-completing Break cards) */}
+                {!liveActionTask.isBreak && (
+                  <button
+                    type="button"
+                    onClick={(e) => handleToggleTask(liveActionTask, e.currentTarget)}
+                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                  >
+                    <div
+                      className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
+                      style={{
+                        backgroundColor: isWatched ? liveActionTask.softPalette.accent : '#F6F4EF',
+                        borderColor: isWatched ? liveActionTask.softPalette.accent : '#E4E0D8',
+                        color: isWatched ? '#FFFDF9' : '#78716C',
+                      }}
+                    >
+                      <Check size={16} strokeWidth={2.5} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-sans font-bold text-sm text-[#181715]">
+                        {liveActionTask.source === 'subject'
+                          ? isWatched
+                            ? 'Watched'
+                            : 'Mark as Watched'
+                          : isWatched
+                          ? 'Completed'
+                          : 'Mark as Done'}
+                      </div>
+                      <div className="text-xs font-sans text-[#78716C]">
+                        {isWatched ? 'Tap to mark incomplete' : 'Tap to complete this task'}
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {safeActionVideoLink && (
+                  <a
+                    href={safeActionVideoLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      playUiSound('tap');
+                      triggerHaptic('light');
+                      closeOverlay();
+                    }}
+                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                  >
+                    <div
+                      className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
+                      style={{
+                        backgroundColor: liveActionTask.softPalette.bg,
+                        borderColor: liveActionTask.softPalette.border,
+                        color: liveActionTask.softPalette.accent,
+                      }}
+                    >
+                      <Play size={16} className="fill-current ml-0.5" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-sans font-bold text-sm text-[#181715]">Open Video</div>
+                      <div className="text-xs font-sans text-[#78716C]">
+                        Watch lesson part in a new tab
+                      </div>
+                    </div>
+                  </a>
+                )}
+
+                {liveActionTask.source !== 'revisit' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('tap');
+                      triggerHaptic('light');
+                      handleOpenEditModal();
+                    }}
+                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
+                      <Pencil size={16} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-sans font-bold text-sm text-[#181715]">Edit</div>
+                      <div className="text-xs font-sans text-[#78716C]">
+                        Modify time, duration, or details
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {liveActionTask.source !== 'revisit' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playUiSound('tap');
+                      triggerHaptic('light');
+                      openOverlay('calendar-task-delete', liveActionTask);
+                    }}
+                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-[#FFFDF9] transition-colors">
+                      <Trash2 size={16} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="font-sans font-bold text-sm text-[#DC2626]">Delete</div>
+                      <div className="text-xs font-sans text-[#DC2626]/80">
+                        Remove from agenda
+                      </div>
+                    </div>
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-4 pt-2 border-t border-[#EFECE6]">
+                <button
+                  type="button"
+                  onClick={closeOverlay}
+                  className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          );
+        })()}
+      </SpringModal>
+
+      {/* Edit Task Modal */}
+      <SpringModal
+        isOpen={isEditModalOpen && !!actionTask}
+        onClose={closeOverlay}
+        panelClassName="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] max-h-[90dvh] overflow-y-auto"
+      >
+        {modalActionTask && (
+          <>
+            <div className="flex justify-between items-center mb-4">
+              <div className="flex items-center gap-2">
+                <Pencil size={18} className="text-[#181715]" />
+                <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Task</h3>
+              </div>
+              <button
+                type="button"
+                onClick={closeOverlay}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditTask} className="space-y-3.5">
+              {modalActionTask.source === 'subject' ? (
                   <>
                     <div>
                       <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
@@ -4762,61 +4824,54 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </button>
                 </div>
               </form>
-            </div>
-          </div>,
-          document.body
-        )}
+            </>
+          )}
+      </SpringModal>
 
       {/* Delete Task Confirmation Modal */}
-      {isDeleteConfirmOpen &&
-        actionTask &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs animate-in fade-in duration-150"
-            onClick={closeOverlay}
-          >
-            <div
-              className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] animate-in slide-in-from-bottom-4 sm:zoom-in-95 duration-200 max-h-[90dvh] overflow-y-auto"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-start gap-3 mb-3">
-                <div className="p-2.5 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex-shrink-0">
-                  <AlertTriangle size={20} />
-                </div>
-                <div>
-                  <h3 className="font-sans text-base font-bold text-[#181715] m-0">
-                    Delete Task?
-                  </h3>
-                  <p className="text-xs font-sans text-[#78716C] mt-1.5 leading-relaxed">
-                    Remove <strong className="text-[#181715] font-semibold">{actionTask.title}</strong> from this day&apos;s agenda?
-                  </p>
-                  <p className="text-[11px] font-sans text-[#78716C] mt-1 leading-relaxed">
-                    Completed study progress in your Curriculum will remain intact.
-                  </p>
-                </div>
+      <SpringModal
+        isOpen={isDeleteConfirmOpen && !!actionTask}
+        onClose={closeOverlay}
+        panelClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] max-h-[90dvh] overflow-y-auto"
+      >
+        {modalActionTask && (
+          <>
+            <div className="flex items-start gap-3 mb-3">
+              <div className="p-2.5 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex-shrink-0">
+                <AlertTriangle size={20} />
               </div>
-
-              <div className="flex gap-2 justify-end mt-5">
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmDelete}
-                  className="min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
-                >
-                  Delete
-                </button>
+              <div>
+                <h3 className="font-sans text-base font-bold text-[#181715] m-0">
+                  Delete Task?
+                </h3>
+                <p className="text-xs font-sans text-[#78716C] mt-1.5 leading-relaxed">
+                  Remove <strong className="text-[#181715] font-semibold">{modalActionTask.title}</strong> from this day&apos;s agenda?
+                </p>
+                <p className="text-[11px] font-sans text-[#78716C] mt-1 leading-relaxed">
+                  Completed study progress in your Curriculum will remain intact.
+                </p>
               </div>
             </div>
-          </div>,
-          document.body
+
+            <div className="flex gap-2 justify-end mt-5">
+              <button
+                type="button"
+                onClick={closeOverlay}
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="sakuga-pressable min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+          </>
         )}
+      </SpringModal>
     </div>
   );
 };

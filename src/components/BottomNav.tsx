@@ -71,9 +71,11 @@ export const DesktopNavRail: React.FC = () => {
   }, [tab]);
 
   const handleSelectTab = (nextTab: Tab, el: HTMLButtonElement) => {
-    if (nextTab !== tab && effectiveVfxEnabled) {
-      setSmearing(true);
-      window.setTimeout(() => setSmearing(false), 180);
+    if (nextTab !== tab) {
+      if (effectiveVfxEnabled) {
+        setSmearing(true);
+        window.setTimeout(() => setSmearing(false), 180);
+      }
       emitTabLandingVfx(el, 0);
     }
     setTab(nextTab);
@@ -190,10 +192,12 @@ export const BottomNav: React.FC = () => {
   );
 
   const handleSelect = (nextTab: Tab, idx: number, el: HTMLButtonElement) => {
-    if (nextTab !== tab && effectiveVfxEnabled) {
+    if (nextTab !== tab) {
       const dir: -1 | 0 | 1 = idx > activeIdx ? 1 : idx < activeIdx ? -1 : 0;
-      setSmearing(true);
-      window.setTimeout(() => setSmearing(false), 180);
+      if (effectiveVfxEnabled) {
+        setSmearing(true);
+        window.setTimeout(() => setSmearing(false), 180);
+      }
       emitTabLandingVfx(el, dir);
     }
     setTab(nextTab);
