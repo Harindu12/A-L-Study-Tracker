@@ -3,6 +3,7 @@ import { Lesson, LessonPart } from '../../types';
 import { useStore } from '../../store';
 import { useNavigation } from '../../navigation';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+import { AppButton, AppCheckbox, AppInput, AppRadioGroup } from '../ui/Controls';
 import { SpringModal, SmoothAccordion, RollingRatio } from '../ui/MotionPrimitives';
 import { getSubjectColorById } from '../../utils/colors';
 import {
@@ -45,10 +46,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 }) => {
   const { subjects, updateLesson, updateLessonParts, deleteLesson, markLessonDone, dailyEntries, saveDailyEntry } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
-  const { triggerCompletionVfx, emitButtonBurstVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
+  const { triggerCompletionVfx, showToast, playUiSound, triggerHaptic } = useSakugaFeedback();
   const accentColor = getSubjectColorById(lesson.subjectId, subjects);
-  const [poppingPartIds, setPoppingPartIds] = useState<Record<string, boolean>>({});
-  const [poppingPastPaper, setPoppingPastPaper] = useState(false);
 
   const [newPartName, setNewPartName] = useState('');
   const [editingPartNames, setEditingPartNames] = useState<Record<string, string>>({});
@@ -83,7 +82,6 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   const [editedLinks, setEditedLinks] = useState<Record<string, string>>({});
   const [showBulkLinks, setShowBulkLinks] = useState(false);
   const [bulkLinksText, setBulkLinksText] = useState('');
-  const [importFeedback, setImportFeedback] = useState<{ added: number; skipped: number } | null>(null);
 
   useEffect(() => {
     if (isTelegramModalOpen) {
@@ -117,14 +115,6 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       }
     });
   }, [isTelegramModalOpen, importStep]);
-
-  useEffect(() => {
-    if (!importFeedback) return;
-    const timer = window.setTimeout(() => {
-      setImportFeedback(null);
-    }, 8000);
-    return () => window.clearTimeout(timer);
-  }, [importFeedback]);
 
   // Sync edit title value if lesson name changes or modal opens
   useEffect(() => {
@@ -236,6 +226,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     const trimmed = editTitleValue.trim();
     if (trimmed) {
       updateLesson(lesson.id, { name: trimmed });
+      showToast('Lesson renamed');
       closeOverlay();
     }
   };
@@ -245,16 +236,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     playUiSound('delete');
     triggerHaptic('warning');
     deleteLesson(lesson.id);
+    showToast('Lesson deleted');
     closeOverlay();
   };
 
   const handleAddPart = (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-      'button[type="submit"]'
-    ) as HTMLElement | null;
-    emitButtonBurstVfx(submitBtn, { major: true });
     const finalName = newPartName.trim() || `Part ${parts.length + 1}`;
     const newPart: LessonPart = {
       id: Math.random().toString(36).slice(2, 10),
@@ -264,6 +252,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     };
     updateLessonParts(lesson.id, [...parts, newPart]);
     setNewPartName('');
+    showToast('Part added');
   };
 
   // Telegram import live parsing & preview state
@@ -417,8 +406,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     if (newParts.length > 0) {
       updateLessonParts(lesson.id, [...parts, ...newParts]);
     }
-
-    setImportFeedback({ added: newParts.length, skipped });
+    if (newParts.length > 0 && skipped > 0) {
+      showToast(`${newParts.length} added · ${skipped} skipped`);
+    } else if (newParts.length > 0) {
+      showToast(`Imported ${newParts.length} ${newParts.length === 1 ? 'part' : 'parts'}`);
+    } else {
+      showToast(`Skipped ${skipped} duplicates`);
+    }
     closeOverlay();
   };
 
@@ -431,16 +425,6 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     updateLessonParts(lesson.id, updated);
 
     if (watched) {
-      setPoppingPartIds((prev) => ({ ...prev, [partId]: true }));
-      window.setTimeout(() => {
-        setPoppingPartIds((prev) => {
-          if (!prev[partId]) return prev;
-          const next = { ...prev };
-          delete next[partId];
-          return next;
-        });
-      }, 360);
-
       const justCompletedLesson =
         !isFullyComplete && updated.length > 0 && updated.every((p) => p.watched);
 
@@ -490,8 +474,6 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     const nextDone = !lesson.pastPaperDone;
     updateLesson(lesson.id, { pastPaperDone: nextDone });
     if (nextDone) {
-      setPoppingPastPaper(true);
-      window.setTimeout(() => setPoppingPastPaper(false), 360);
       triggerCompletionVfx({
         targetEl,
         color: '#3D7F63',
@@ -505,6 +487,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     triggerHaptic('warning');
     const updated = parts.filter((p) => p.id !== partId);
     updateLessonParts(lesson.id, updated);
+    showToast('Part deleted');
   };
 
   const activePart = useMemo(
@@ -541,6 +524,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       };
     });
     updateLessonParts(lesson.id, updated);
+    showToast('Part saved');
     closeOverlay();
   };
 
@@ -568,7 +552,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
         onMouseDown={handleMouseDown}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseLeave}
-        className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] transition-colors cursor-pointer select-none overflow-hidden shadow-[0_1px_2px_rgba(24,23,21,0.03)]"
+        className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] transition-colors cursor-pointer select-none overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]"
       >
         {/* Collapsed Card Main Row */}
         <div className="p-4 sm:p-4.5 flex items-center justify-between gap-3 sm:gap-3.5">
@@ -726,20 +710,20 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                       <div className="flex-1 min-w-0 pt-0.5">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {isEditingName ? (
-                            <input
-                              type="text"
+                            <AppInput
+                              label="Part Name"
                               value={displayName}
                               autoFocus
-                              onChange={(e) =>
+                              onChange={(val) =>
                                 setEditingPartNames((prev) => ({
                                   ...prev,
-                                  [part.id]: e.target.value,
+                                  [part.id]: val,
                                 }))
                               }
                               onBlur={() => handleBlurPartName(part.id, part.name)}
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
-                                  e.currentTarget.blur();
+                                  handleBlurPartName(part.id, part.name);
                                 } else if (e.key === 'Escape') {
                                   setEditingPartNames((prev) => {
                                     const next = { ...prev };
@@ -749,7 +733,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                                 }
                               }}
                               placeholder={`Part ${index + 1}`}
-                              className="flex-1 min-w-[120px] font-sans text-[13px] px-2 py-1 rounded-lg border border-[#181715] bg-[#FFFDF9] text-[#181715] focus:outline-none"
+                              className="sk-block flex-1 min-w-[140px]"
                             />
                           ) : (
                             <button
@@ -794,27 +778,14 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 
                       {/* Right Aligned Checklist Controls: Single Done Checkbox + Row Options */}
                       <div className="flex items-center flex-shrink-0 -mr-1 -my-0.5">
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={part.watched}
-                          aria-label={`Mark ${part.name} done`}
+                        <AppCheckbox
+                          checked={part.watched}
+                          onChange={(nextWatched, el) => handleToggleWatched(part.id, nextWatched, el)}
+                          ariaLabel={`Mark ${part.name} done`}
                           title={part.watched ? 'Done' : 'Mark done'}
-                          onClick={(e) => handleToggleWatched(part.id, !part.watched, e.currentTarget)}
-                          className="w-10 h-11 flex items-center justify-center cursor-pointer select-none group/check"
-                        >
-                          <span
-                            className={`w-7 h-7 rounded-lg flex items-center justify-center transition-all border ${
-                              poppingPartIds[part.id] ? 'sakuga-spring-pop' : ''
-                            } ${
-                              part.watched
-                                ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9] shadow-2xs'
-                                : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/check:border-[#181715]'
-                            }`}
-                          >
-                            <Check size={14} strokeWidth={3} />
-                          </span>
-                        </button>
+                          className="sk-row mr-0.5"
+                          stopPropagation
+                        />
 
                         <button
                           type="button"
@@ -833,93 +804,49 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             )}
 
             {/* Single Lesson-Level Past Paper Toggle */}
-            <div className="border-t border-[#EFECE6] px-3 sm:px-4 py-1 bg-[#FAF8F4]">
-              <button
-                type="button"
-                role="checkbox"
-                aria-checked={!!lesson.pastPaperDone}
-                onClick={(e) => handleToggleLessonPastPaper(e.currentTarget)}
-                className="w-full min-h-[42px] flex items-center justify-between gap-3 py-1.5 text-left cursor-pointer select-none group/pp"
+            <div className="border-t border-[#EFECE6] px-3 sm:px-4 py-2 bg-[#FAF8F4] flex items-center justify-between gap-3">
+              <AppCheckbox
+                checked={!!lesson.pastPaperDone}
+                onChange={(_checked, el) => handleToggleLessonPastPaper(el)}
+                ariaLabel="Past paper done for this lesson"
+                className={`sk-compact ${lesson.pastPaperDone ? 'text-[#3D7F63]' : 'text-[#57534E]'}`}
+                stopPropagation
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className={`w-5 h-5 rounded-md border flex items-center justify-center flex-shrink-0 transition-colors ${
-                      poppingPastPaper ? 'sakuga-spring-pop' : ''
-                    } ${
-                      lesson.pastPaperDone
-                        ? 'bg-[#3D7F63] border-[#3D7F63] text-[#FFFDF9]'
-                        : 'bg-[#FFFDF9] border-[#D6D1C7] text-transparent group-hover/pp:border-[#181715]'
-                    }`}
-                  >
-                    <Check size={12} strokeWidth={3} />
-                  </span>
-                  <span
-                    className={`text-xs font-sans transition-colors ${
-                      lesson.pastPaperDone
-                        ? 'font-bold text-[#3D7F63]'
-                        : 'font-semibold text-[#57534E] group-hover/pp:text-[#181715]'
-                    }`}
-                  >
-                    Past paper done for this lesson
-                  </span>
-                </div>
-                <span className="text-[11px] font-sans text-[#78716C] flex-shrink-0">
-                  {lesson.pastPaperDone ? 'Completed' : 'Tap to mark'}
-                </span>
-              </button>
+                Past paper done for this lesson
+              </AppCheckbox>
+              <span className="text-[11px] font-sans text-[#78716C] flex-shrink-0">
+                {lesson.pastPaperDone ? 'Completed' : 'Tap to mark'}
+              </span>
             </div>
 
             {/* Footer Composer & Import Trigger */}
-            <div className="bg-[#F9F7F2] border-t border-[#EFECE6] p-3 sm:p-3.5 flex flex-col gap-2">
-              {importFeedback && (
-                <div className="px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] flex items-center justify-between gap-2 text-xs font-sans text-[#181715] animate-in fade-in duration-150">
-                  <span className="font-medium leading-snug">
-                    {importFeedback.added > 0 && importFeedback.skipped > 0
-                      ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'} (${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'duplicate' : 'duplicates'} skipped).`
-                      : importFeedback.added > 0
-                      ? `Imported ${importFeedback.added} ${importFeedback.added === 1 ? 'part' : 'parts'}.`
-                      : `No new parts added — ${importFeedback.skipped} ${importFeedback.skipped === 1 ? 'part' : 'parts'} skipped (already in this lesson).`}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setImportFeedback(null)}
-                    className="p-1.5 text-[#78716C] hover:text-[#181715] rounded-lg transition-colors cursor-pointer flex-shrink-0"
-                    aria-label="Dismiss notice"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              )}
-
+            <div className="bg-[#F9F7F2] border-t border-[#EFECE6] rounded-b-2xl p-3 sm:p-3.5 flex flex-col gap-2.5">
               <form onSubmit={handleAddPart} className="flex gap-2 items-center">
-                <input
-                  type="text"
+                <AppInput
+                  label="Part Name"
                   value={newPartName}
-                  onChange={(e) => setNewPartName(e.target.value)}
+                  onChange={setNewPartName}
                   placeholder={`Add single part (e.g. Part ${parts.length + 1})...`}
-                  className="flex-1 min-w-0 font-sans text-xs px-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] focus:outline-none focus:border-[#181715] text-[#181715] transition-all placeholder:text-[#78716C]"
+                  className="sk-block flex-1 min-w-0"
                 />
-                <button
+                <AppButton
                   type="submit"
-                  className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap flex-shrink-0"
+                  className="sk-compact sk-primary-solid flex-shrink-0"
                 >
                   <Plus size={14} strokeWidth={2.4} />
                   <span>Add Part</span>
-                </button>
+                </AppButton>
               </form>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setImportFeedback(null);
-                  openOverlay('curriculum-telegram-import', { lessonId: lesson.id });
-                }}
-                className="sakuga-pressable w-full min-h-[40px] px-3 py-2 text-xs font-sans font-semibold rounded-xl border bg-[#FFFDF9] text-[#181715] border-[#E4E0D8] hover:bg-[#EDEAE2] transition-all inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              <AppButton
+                variant="secondary"
+                onClick={() => openOverlay('curriculum-telegram-import', { lessonId: lesson.id })}
+                className="sk-full sk-compact"
                 title="Paste a Telegram post to create parts at once"
               >
                 <Send size={13} />
                 <span>Import from Telegram</span>
-              </button>
+              </AppButton>
             </div>
           </div>
         </SmoothAccordion>
@@ -1084,15 +1011,32 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
           </button>
         </div>
 
+        {/* Lesson Confidence Picker */}
+        <div className="mt-3 pt-3 border-t border-[#EFECE6]">
+          <div className="text-[11px] font-sans font-bold uppercase tracking-wider text-[#78716C] mb-1.5">
+            Confidence
+          </div>
+          <AppRadioGroup
+            label="Confidence"
+            className="sk-inline"
+            value={lesson.confidence || ''}
+            onChange={(val) => {
+              updateLesson(lesson.id, { confidence: val as 'L' | 'M' | 'H' });
+              showToast('Confidence updated');
+            }}
+            options={[
+              { value: 'L', label: 'Low' },
+              { value: 'M', label: 'Medium' },
+              { value: 'H', label: 'High' },
+            ]}
+          />
+        </div>
+
         {/* Cancel Button */}
-        <div className="mt-4 pt-2 border-t border-[#EFECE6]">
-          <button
-            type="button"
-            onClick={closeOverlay}
-            className="w-full py-2.5 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
-          >
+        <div className="mt-4 pt-3 border-t border-[#EFECE6]">
+          <AppButton variant="secondary" onClick={closeOverlay} className="sk-full sk-compact">
             Cancel
-          </button>
+          </AppButton>
         </div>
       </SpringModal>
 
@@ -1122,35 +1066,26 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
               Lesson Name
             </label>
-            <input
-              type="text"
+            <AppInput
+              label="Lesson Name"
               value={editTitleValue}
-              onChange={(e) => setEditTitleValue(e.target.value)}
-              className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+              onChange={setEditTitleValue}
               placeholder="e.g. Chemical Bonding"
               autoFocus
-              required
             />
           </div>
 
-          <div className="flex gap-2 justify-end mt-2">
-            <button
-              type="button"
-              onClick={closeOverlay}
-              className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-            >
+          <div className="flex gap-2.5 justify-end mt-2">
+            <AppButton variant="secondary" onClick={closeOverlay} className="sk-compact">
               Cancel
-            </button>
-            <button
+            </AppButton>
+            <AppButton
               type="submit"
-              onClick={(e) => {
-                if (editTitleValue.trim()) emitButtonBurstVfx(e.currentTarget, { major: true });
-              }}
               disabled={!editTitleValue.trim()}
-              className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
+              className="sk-compact sk-primary-solid"
             >
               Save Changes
-            </button>
+            </AppButton>
           </div>
         </form>
       </SpringModal>
@@ -1175,21 +1110,16 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
           </div>
         </div>
 
-        <div className="flex gap-2 justify-end mt-5">
-          <button
-            type="button"
-            onClick={closeOverlay}
-            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-          >
+        <div className="flex gap-2.5 justify-end mt-5">
+          <AppButton variant="secondary" onClick={closeOverlay} className="sk-compact">
             Cancel
-          </button>
-          <button
-            type="button"
+          </AppButton>
+          <AppButton
             onClick={handleConfirmDelete}
-            className="sakuga-pressable min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
+            className="sk-compact sk-danger"
           >
             Delete Lesson
-          </button>
+          </AppButton>
         </div>
       </SpringModal>
 
@@ -1197,10 +1127,10 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       <SpringModal
         isOpen={isTelegramModalOpen}
         onClose={closeOverlay}
-        panelClassName="w-full sm:max-w-lg max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] overflow-hidden"
+        panelClassName="w-full sm:max-w-lg max-h-[92dvh] sm:max-h-[88dvh] flex flex-col rounded-t-3xl sm:rounded-3xl border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] overflow-visible"
       >
             {/* Consistent Warm Editorial Paper Header */}
-            <div className="px-5 pt-5 pb-3.5 border-b border-[#EFECE6] flex items-start justify-between gap-3 flex-shrink-0">
+            <div className="px-5 pt-5 pb-3.5 border-b border-[#EFECE6] rounded-t-3xl flex items-start justify-between gap-3 flex-shrink-0">
               <div className="flex items-start gap-3 min-w-0">
                 <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] flex items-center justify-center text-[#181715] flex-shrink-0 mt-0.5">
                   <Send size={16} />
@@ -1310,22 +1240,14 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
 
                   {/* Step 1 Sticky Footer */}
-                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
-                    <button
-                      type="button"
-                      onClick={closeOverlay}
-                      className="min-h-[40px] px-4 text-xs font-sans font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-                    >
+                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] rounded-b-3xl flex items-center justify-between gap-2 flex-shrink-0">
+                    <AppButton variant="secondary" onClick={closeOverlay} className="sk-compact">
                       Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        emitButtonBurstVfx(e.currentTarget);
-                        setImportStep('review');
-                      }}
+                    </AppButton>
+                    <AppButton
+                      onClick={() => setImportStep('review')}
                       disabled={previewTelegramParts.length === 0}
-                      className="sakuga-pressable min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap"
+                      className="sk-compact sk-primary-solid"
                     >
                       <span>
                         {previewTelegramParts.length > 0
@@ -1333,7 +1255,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                           : 'Next: Review'}
                       </span>
                       <ArrowRight size={14} />
-                    </button>
+                    </AppButton>
                   </div>
                 </>
               ) : (
@@ -1443,18 +1365,17 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 flex-1 min-w-0">
-                                  <input
-                                    type="text"
+                                  <AppInput
+                                    label={`Part name for ${item.name}`}
                                     value={item.rawName}
-                                    onChange={(e) =>
+                                    onChange={(val) =>
                                       setEditedNames((prev) => ({
                                         ...prev,
-                                        [item.id]: e.target.value,
+                                        [item.id]: val,
                                       }))
                                     }
                                     placeholder={item.name}
-                                    aria-label={`Part name for ${item.name}`}
-                                    className="flex-1 min-w-[140px] font-sans font-bold text-xs px-2.5 py-1.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none transition-colors"
+                                    className="sk-block flex-1 min-w-[140px]"
                                   />
                                   {item.effectiveVideoLink && (
                                     <span
@@ -1488,21 +1409,20 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                               </div>
 
                               {/* Editable Topic Title */}
-                              <input
-                                type="text"
+                              <AppInput
+                                label={`Topic title for ${item.effectiveName}`}
                                 value={item.rawTitle}
-                                onChange={(e) =>
+                                onChange={(val) =>
                                   setEditedTitles((prev) => ({
                                     ...prev,
-                                    [item.id]: e.target.value,
+                                    [item.id]: val,
                                   }))
                                 }
                                 placeholder="Optional topic title..."
-                                aria-label={`Topic title for ${item.effectiveName}`}
-                                className="w-full font-sans text-xs px-2.5 py-1.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] placeholder:text-[#A8A29E] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none transition-colors"
+                                className="sk-block"
                               />
 
-                              {/* Optional manual video link field (type="url" bypasses unlayered text-input rule) */}
+                              {/* Optional manual video link field */}
                               <div className="flex items-center gap-2">
                                 <Link2
                                   size={13}
@@ -1512,18 +1432,18 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                                       : 'text-[#A8A29E] flex-shrink-0'
                                   }
                                 />
-                                <input
+                                <AppInput
                                   type="url"
+                                  label={`Video link for ${item.effectiveName}`}
                                   value={item.rawLink}
-                                  onChange={(e) =>
+                                  onChange={(val) =>
                                     setEditedLinks((prev) => ({
                                       ...prev,
-                                      [item.id]: e.target.value,
+                                      [item.id]: val,
                                     }))
                                   }
                                   placeholder="Optional video link (https://...)"
-                                  aria-label={`Video link for ${item.effectiveName}`}
-                                  className="w-full font-sans text-xs px-2.5 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] placeholder:text-[#A8A29E] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none transition-colors"
+                                  className="sk-block flex-1 min-w-0"
                                 />
                               </div>
                             </div>
@@ -1534,34 +1454,27 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </div>
 
                   {/* Step 2 Sticky Footer */}
-                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] flex items-center justify-between gap-2 flex-shrink-0">
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
+                  <div className="px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-3.5 border-t border-[#EFECE6] bg-[#FFFDF9] rounded-b-3xl flex items-center justify-between gap-2 flex-shrink-0">
+                    <div className="flex items-center gap-2">
+                      <AppButton
+                        variant="secondary"
                         onClick={() => setImportStep('paste')}
-                        className="min-h-[40px] px-3 text-xs font-sans font-semibold text-[#181715] hover:bg-[#EDEAE2] rounded-xl transition-colors cursor-pointer inline-flex items-center gap-1 whitespace-nowrap"
+                        className="sk-compact"
                       >
                         <ArrowLeft size={14} />
                         <span>Back</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={closeOverlay}
-                        className="min-h-[40px] px-3 text-xs font-sans font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-                      >
+                      </AppButton>
+                      <AppButton variant="secondary" onClick={closeOverlay} className="sk-compact">
                         Cancel
-                      </button>
+                      </AppButton>
                     </div>
-                    <button
+                    <AppButton
                       type="submit"
-                      onClick={(e) => {
-                        if (previewTelegramParts.length > 0) emitButtonBurstVfx(e.currentTarget, { major: true });
-                      }}
                       disabled={previewTelegramParts.length === 0}
-                      className="sakuga-pressable min-h-[40px] px-5 text-xs font-sans font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer whitespace-nowrap"
+                      className="sk-compact sk-primary-solid"
                     >
                       Import
-                    </button>
+                    </AppButton>
                   </div>
                 </>
               )}
@@ -1598,13 +1511,11 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                   Part Name
                 </label>
-                <input
-                  type="text"
+                <AppInput
+                  label="Part Name"
                   value={partFormName}
-                  onChange={(e) => setPartFormName(e.target.value)}
-                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                  onChange={setPartFormName}
                   placeholder="e.g. Day 01"
-                  required
                 />
               </div>
 
@@ -1612,62 +1523,52 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                   Topic Subtitle
                 </label>
-                <input
-                  type="text"
+                <AppInput
+                  label="Topic Subtitle"
                   value={partFormTitle}
-                  onChange={(e) => setPartFormTitle(e.target.value)}
-                  className="w-full font-sans text-sm px-3 py-2 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
+                  onChange={setPartFormTitle}
                   placeholder="Optional description or topic..."
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                  Video Link
+                <label className="flex items-center gap-1.5 text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
+                  <Link2 size={12} className="text-[#78716C]" />
+                  <span>Video Link</span>
                 </label>
-                <div className="relative flex items-center">
-                  <Link2 size={14} className="absolute left-3 text-[#78716C] pointer-events-none" />
-                  <input
-                    type="url"
-                    value={partFormLink}
-                    onChange={(e) => setPartFormLink(e.target.value)}
-                    className="w-full font-sans text-xs pl-8 pr-3 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none"
-                    placeholder="https://..."
-                  />
-                </div>
+                <AppInput
+                  type="url"
+                  label="Video Link"
+                  value={partFormLink}
+                  onChange={setPartFormLink}
+                  placeholder="https://..."
+                />
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-[#EFECE6]">
-                <button
-                  type="button"
+              <div className="flex items-center justify-between gap-2 pt-3 mt-1 border-t border-[#EFECE6]">
+                <AppButton
+                  variant="secondary"
                   onClick={() => {
                     handleDeletePart(modalPart.id);
                     closeOverlay();
                   }}
-                  className="sakuga-pressable min-h-[40px] px-3 py-2 rounded-xl text-xs font-sans font-semibold text-[#DC2626] hover:bg-red-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                  className="sk-compact sk-danger"
                 >
                   <Trash2 size={14} />
                   <span>Delete</span>
-                </button>
+                </AppButton>
 
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={closeOverlay}
-                    className="min-h-[40px] px-3.5 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-                  >
+                  <AppButton variant="secondary" onClick={closeOverlay} className="sk-compact">
                     Cancel
-                  </button>
-                  <button
+                  </AppButton>
+                  <AppButton
                     type="submit"
-                    onClick={(e) => {
-                      if (partFormName.trim()) emitButtonBurstVfx(e.currentTarget, { major: true });
-                    }}
                     disabled={!partFormName.trim()}
-                    className="sakuga-pressable min-h-[40px] px-4 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
+                    className="sk-compact sk-primary-solid"
                   >
                     Save
-                  </button>
+                  </AppButton>
                 </div>
               </div>
             </form>

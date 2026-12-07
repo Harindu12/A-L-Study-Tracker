@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, X } from 'lucide-react';
-import { useSakugaFeedback } from '../../sakugaFeedback';
+import { AppButton } from '../ui/Controls';
 import { SpringModal } from '../ui/MotionPrimitives';
 
 interface ExamDateModalProps {
@@ -17,7 +17,6 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
   onSave,
 }) => {
   const [date, setDate] = useState(currentDate || '');
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -28,10 +27,6 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (date) {
-      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-        'button[type="submit"]'
-      ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn, { major: true });
       onSave(date);
     }
   };
@@ -77,21 +72,13 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
           />
         </div>
 
-        <div className="flex gap-2 justify-end pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-          >
+        <div className="flex gap-2.5 justify-end pt-1">
+          <AppButton variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!date}
-            className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
-          >
+          </AppButton>
+          <AppButton type="submit" disabled={!date}>
             Save Exam Date
-          </button>
+          </AppButton>
         </div>
       </form>
     </SpringModal>

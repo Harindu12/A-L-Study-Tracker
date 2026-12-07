@@ -2,8 +2,16 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useStore, CUSTOM_TARGETS_STORAGE_KEY } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
-import { SakugaSegmentedControl, SakugaSwitch } from './ui/SakugaControls';
+import {
+  AppButton,
+  AppCheckbox,
+  AppInput,
+  AppRadioGroup,
+  AppSegmentedControl,
+  AppSwitch,
+} from './ui/Controls';
 import { SpringModal, SmoothAccordion, RollingNumber } from './ui/MotionPrimitives';
+import { CrispPhotoBackdrop } from './ui/CrispPhotoBackdrop';
 import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
@@ -50,7 +58,6 @@ import {
   Volume2,
   VolumeX,
   SlidersHorizontal,
-  Zap,
   Smartphone,
 } from 'lucide-react';
 
@@ -336,18 +343,6 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
     onLongPress
   );
   const isWatched = task.done;
-  const prevWatchedRef = useRef(isWatched);
-  const [justPopped, setJustPopped] = useState(false);
-
-  useEffect(() => {
-    if (!prevWatchedRef.current && isWatched) {
-      setJustPopped(true);
-      const timer = window.setTimeout(() => setJustPopped(false), 360);
-      prevWatchedRef.current = isWatched;
-      return () => window.clearTimeout(timer);
-    }
-    prevWatchedRef.current = isWatched;
-  }, [isWatched]);
 
   return (
     <div
@@ -357,7 +352,7 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
         isWatched ? 'bg-[#F6F4EF]/70 hover:bg-[#F6F4EF]' : 'bg-[#FFFDF9] hover:bg-[#F6F4EF]/55'
       }`}
     >
-      {/* Left Status Control: Non-interactive coffee badge for Breaks, 40px touch tick circle otherwise */}
+      {/* Left Status Control: Non-interactive coffee badge for Breaks, Sakuga checkbox otherwise */}
       {isBreak ? (
         <div
           className="w-8 h-8 mt-0.5 rounded-[10px] border flex items-center justify-center flex-shrink-0 transition-colors"
@@ -371,29 +366,14 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
           <Coffee size={14} strokeWidth={1.9} />
         </div>
       ) : (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggle(task, e.currentTarget);
-          }}
-          className="w-10 h-10 -ml-2 -my-1.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
-          aria-label={isWatched ? 'Mark incomplete' : 'Mark watched'}
+        <AppCheckbox
+          checked={isWatched}
+          onChange={() => onToggle(task)}
+          ariaLabel={isWatched ? 'Mark incomplete' : 'Mark watched'}
           title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
-        >
-          <span
-            className={`w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors ${
-              justPopped ? 'sakuga-spring-pop' : ''
-            }`}
-            style={{
-              borderColor: isWatched ? task.accentColor : `${task.accentColor}88`,
-              backgroundColor: isWatched ? task.accentColor : '#FFFDF9',
-              color: '#FFFDF9',
-            }}
-          >
-            {isWatched && <Check size={10} strokeWidth={3} />}
-          </span>
-        </button>
+          className="sk-row -ml-1 -my-0.5 flex-shrink-0"
+          stopPropagation
+        />
       )}
 
       {/* Main Content */}
@@ -483,11 +463,13 @@ interface TimelineTaskCardProps {
   task: AgendaTask;
   topPx: number;
   heightPx: number;
+  isExpanded?: boolean;
   isDragging?: boolean;
   isSwapTarget?: boolean;
   isSnapTarget?: boolean;
   previewShiftPx?: number;
   onToggle: (task: AgendaTask, sourceEl?: HTMLElement | null) => void;
+  onToggleExpand?: (task: AgendaTask) => void;
   onOpenMenu: (task: AgendaTask) => void;
   onGripPointerDown: (e: React.PointerEvent, task: AgendaTask) => void;
 }
@@ -496,37 +478,35 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   task,
   topPx,
   heightPx,
+  isExpanded = false,
   isDragging = false,
   isSwapTarget = false,
   isSnapTarget = false,
   previewShiftPx = 0,
   onToggle,
+  onToggleExpand,
   onOpenMenu,
   onGripPointerDown,
 }) => {
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
   const isWatched = task.done;
-  const prevWatchedRef = useRef(isWatched);
-  const [justPopped, setJustPopped] = useState(false);
-
-  useEffect(() => {
-    if (!prevWatchedRef.current && isWatched) {
-      setJustPopped(true);
-      const timer = window.setTimeout(() => setJustPopped(false), 360);
-      prevWatchedRef.current = isWatched;
-      return () => window.clearTimeout(timer);
-    }
-    prevWatchedRef.current = isWatched;
-  }, [isWatched]);
 
   const isBreak = !!task.isBreak;
   const safeVideoLink = isValidHttpUrl(task.videoLink) ? task.videoLink!.trim() : '';
   const showDoneControl = !isBreak;
-  const isCompact = heightPx < 64;
-  const isTall = heightPx >= 104;
-  const showDetail = task.source === 'hour' && !!task.detail && heightPx >= 122;
+  const expanded = isExpanded && !isDragging && !isBreak;
+  const isCompact = !expanded && heightPx < 64;
+  const isTall = expanded || heightPx >= 104;
+  const showDetail = !expanded && task.source === 'hour' && !!task.detail && heightPx >= 122;
 
-  const cardSurfaceStyle: React.CSSProperties = isWatched
+  const cardSurfaceStyle: React.CSSProperties = expanded
+    ? {
+        backgroundColor: '#E8E8E0',
+        backgroundImage: 'none',
+        borderColor: '#D2D2C7',
+        boxShadow: '0 10px 24px -10px rgba(24,23,21,0.18), 0 2px 6px rgba(24,23,21,0.06)',
+      }
+    : isWatched
     ? {
         backgroundColor: '#FAF8F4',
         backgroundImage:
@@ -552,13 +532,23 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           : 'inset 0 1px 0 rgba(255,255,255,0.75), 0 1px 2px rgba(24,23,21,0.03)',
       };
 
+  const handleCardActivate = () => {
+    if (isDragging) return;
+    if (!isBreak && onToggleExpand) {
+      playUiSound('tap');
+      triggerHaptic('light');
+      onToggleExpand(task);
+    } else {
+      onOpenMenu(task);
+    }
+  };
+
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={() => {
-        if (!isDragging) onOpenMenu(task);
-      }}
+      aria-expanded={!isBreak && onToggleExpand ? expanded : undefined}
+      onClick={handleCardActivate}
       onContextMenu={(e) => {
         e.preventDefault();
         onOpenMenu(task);
@@ -566,13 +556,15 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          onOpenMenu(task);
+          handleCardActivate();
         }
       }}
-      title="Drag grip to reorder · Tap card for options"
+      title={isBreak ? 'Drag grip to reorder · Tap for options' : 'Drag grip to reorder · Tap to expand notes · Chevron for options'}
       style={{
         top: `${topPx}px`,
-        height: `${heightPx}px`,
+        ...(expanded
+          ? { minHeight: `${heightPx}px`, height: 'auto' }
+          : { height: `${heightPx}px` }),
         left: '0%',
         width: '100%',
         transform: isDragging
@@ -580,15 +572,21 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           : previewShiftPx !== 0
           ? `translateY(${previewShiftPx}px)`
           : undefined,
-        zIndex: isDragging ? 40 : isSwapTarget || isSnapTarget ? 20 : 10,
+        zIndex: isDragging ? 40 : expanded ? 35 : isSwapTarget || isSnapTarget ? 20 : 10,
         transition: isDragging
           ? 'box-shadow 150ms ease, border-color 150ms ease'
-          : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), top 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease',
+          : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), top 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease',
         ...cardSurfaceStyle,
       }}
-      className={`absolute rounded-xl border px-2 sm:px-3 ${
-        isCompact ? 'py-1 items-center' : isTall ? 'py-2.5 items-start' : 'py-2 items-start'
-      } flex gap-1.5 sm:gap-2 cursor-pointer select-none overflow-hidden hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
+      className={`absolute ${expanded ? 'rounded-2xl' : 'rounded-xl'} border px-2 sm:px-3 ${
+        expanded
+          ? 'py-3 items-start'
+          : isCompact
+          ? 'py-1 items-center'
+          : isTall
+          ? 'py-2.5 items-start'
+          : 'py-2 items-start'
+      } flex gap-1.5 sm:gap-2 cursor-pointer select-none overflow-visible hover:shadow-[0_2px_8px_rgba(24,23,21,0.05)]`}
     >
       {/* Drag Grip Handle (touch-none so mobile drags cleanly) */}
       <button
@@ -610,23 +608,25 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           isCompact ? 'w-7 h-7 rounded-[9px]' : 'w-8 h-8 rounded-[10px] mt-0.5'
         } border flex items-center justify-center flex-shrink-0 transition-colors`}
         style={{
-          backgroundColor: isWatched ? '#F6F4EF' : '#FFFDF9',
-          borderColor: isWatched ? '#E4E0D8' : task.softPalette.border,
-          color: isWatched ? '#9C968D' : task.softPalette.accent,
-          boxShadow: isWatched ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
+          backgroundColor: expanded ? '#DCDCD3' : isWatched ? '#F6F4EF' : '#FFFDF9',
+          borderColor: expanded ? '#C9C9BE' : isWatched ? '#E4E0D8' : task.softPalette.border,
+          color: expanded ? '#3F3E38' : isWatched ? '#9C968D' : task.softPalette.accent,
+          boxShadow: isWatched || expanded ? 'none' : '0 1px 2px rgba(24,23,21,0.04)',
         }}
         aria-hidden="true"
       >
         {renderTaskSubjectIcon(task, isCompact ? 13 : 15)}
       </div>
 
-      {/* Center Content: Compact 2-line for <=35m blocks, 3-line stack for >=45m blocks */}
+      {/* Center Content: Compact 2-line for <=35m blocks, 3-line stack for >=45m blocks, inline notes well when expanded */}
       <div className={`flex-1 min-w-0 ${isCompact ? '' : 'pt-0.5'}`}>
         <h3
           className={`font-sans font-semibold ${
             isCompact ? 'text-[12.5px] sm:text-[13px] leading-tight truncate' : 'text-[13px] sm:text-[13.5px] leading-snug'
           } tracking-tight m-0 min-w-0 ${
-            !isCompact && (isTall ? 'line-clamp-2 break-words' : 'truncate')
+            expanded
+              ? 'break-words'
+              : !isCompact && (isTall ? 'line-clamp-2 break-words' : 'truncate')
           } ${isWatched ? 'line-through text-[#78716C]' : 'text-[#181715]'}`}
         >
           {task.title}
@@ -661,20 +661,26 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
             <div className="flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-sans leading-tight mt-0.5 min-w-0">
               <span
                 className="font-semibold truncate"
-                style={{ color: isWatched ? '#78716C' : task.softPalette.accent }}
+                style={{
+                  color: expanded
+                    ? '#4F4E46'
+                    : isWatched
+                    ? '#78716C'
+                    : task.softPalette.accent,
+                }}
               >
                 {task.subjectLabel}
               </span>
 
               {task.duration && (
-                <span className="text-[#78716C] tabular-nums whitespace-nowrap flex-shrink-0">
+                <span className="text-[#6D6B62] tabular-nums whitespace-nowrap flex-shrink-0">
                   · {task.duration}
                 </span>
               )}
             </div>
 
-            {/* Line 3: Time Range on its own line below */}
-            {task.timeRangeLabel && (
+            {/* Line 3: Time Range on its own line below (hidden inside header if shown inside expanded footer) */}
+            {!expanded && task.timeRangeLabel && (
               <p
                 className={`text-[11px] font-sans font-medium tabular-nums leading-tight ${
                   isTall ? 'mt-1.5' : 'mt-1'
@@ -689,42 +695,77 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
                 {task.detail}
               </p>
             )}
+
+            {/* Nested Editorial Inline Notes Well when expanded */}
+            {expanded && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-2.5 rounded-[10px] bg-[#DCDCD3]/85 px-2.5 py-2 text-[11.5px] font-sans text-[#3F3E38] leading-relaxed whitespace-pre-wrap break-words"
+              >
+                {task.detail && task.detail.trim() ? (
+                  <p className="m-0">{task.detail.trim()}</p>
+                ) : (
+                  <p className="m-0 text-[#6D6B62]">No notes added for this block yet.</p>
+                )}
+                <div className="mt-2 pt-1.5 border-t border-[#C9C9BE]/80 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] font-medium text-[#5E5C54] tabular-nums truncate">
+                    {task.timeRangeLabel || task.duration || 'Scheduled block'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      playUiSound('tap');
+                      triggerHaptic('light');
+                      onOpenMenu(task);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#181715] hover:text-[#44403C] whitespace-nowrap cursor-pointer"
+                  >
+                    <span>Edit / Options</span>
+                    <ChevronRight size={12} strokeWidth={2.3} />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
 
-      {/* Right Completion Check Circle (omitted for Breaks) */}
-      {showDoneControl && (
+      {/* Right Controls: Completion Sakuga Checkbox + direct options chevron */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        className={`${
+          isCompact
+            ? safeVideoLink
+              ? '-mr-1 -mt-0.5 self-start'
+              : '-mr-1'
+            : '-mr-1 -mt-0.5'
+        } relative z-10 flex items-center gap-0.5 flex-shrink-0`}
+      >
+        {showDoneControl && (
+          <AppCheckbox
+            checked={isWatched}
+            onChange={() => onToggle(task)}
+            ariaLabel={isWatched ? 'Mark incomplete' : 'Mark done'}
+            title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+            className="sk-row"
+            stopPropagation
+          />
+        )}
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onToggle(task, e.currentTarget);
+            onOpenMenu(task);
           }}
-          className={`${
-            isCompact
-              ? safeVideoLink
-                ? 'w-9 h-6 -mr-1.5 -mt-0.5 self-start'
-                : 'w-9 h-9 -mr-1.5'
-              : 'w-10 h-10 -mr-2 -mt-1'
-          } relative z-10 flex items-center justify-center rounded-lg hover:bg-[#181715]/5 transition-colors cursor-pointer flex-shrink-0`}
-          aria-label={isWatched ? 'Mark incomplete' : 'Mark done'}
-          title={isWatched ? 'Done (click to unmark)' : 'Click to mark done'}
+          aria-label={`Options for ${task.title}`}
+          title="Edit or delete"
+          className="w-6 h-7 rounded-md flex items-center justify-center text-[#8C857D] hover:text-[#181715] hover:bg-[#181715]/5 transition-colors cursor-pointer"
         >
-          <span
-            className={`w-[18px] h-[18px] rounded-full border-[1.75px] flex items-center justify-center transition-colors ${
-              justPopped ? 'sakuga-spring-pop' : ''
-            }`}
-            style={{
-              borderColor: isWatched ? task.softPalette.accent : `${task.softPalette.accent}95`,
-              backgroundColor: isWatched ? task.softPalette.accent : '#FFFDF9',
-              color: '#FFFDF9',
-            }}
-          >
-            {isWatched && <Check size={10} strokeWidth={3} />}
-          </span>
+          <ChevronRight size={14} strokeWidth={2.1} />
         </button>
-      )}
+      </div>
 
       {/* Minimal one-line corner arc handle matching card corner radius to open linked Curriculum video */}
       {safeVideoLink && (
@@ -814,6 +855,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   const { emitDragTrailVfx, emitDragReleaseVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const justDraggedRef = useRef<boolean>(false);
+  const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
 
   const [dragState, setDragState] = useState<{
     taskId: string;
@@ -1416,11 +1458,16 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
                 task={item.task}
                 topPx={isDragging && dragState ? dragState.currentTopPx : item.topPx}
                 heightPx={item.heightPx}
+                isExpanded={expandedTaskId === item.task.id && !isDragging}
                 isDragging={isDragging}
                 isSwapTarget={isSwapTarget}
                 isSnapTarget={isSnapTarget}
                 previewShiftPx={previewShiftPx}
                 onToggle={onToggle}
+                onToggleExpand={(t) => {
+                  if (justDraggedRef.current) return;
+                  setExpandedTaskId((prev) => (prev === t.id ? null : t.id));
+                }}
                 onOpenMenu={handleCardOpenMenu}
                 onGripPointerDown={handleGripPointerDown}
               />
@@ -1442,20 +1489,19 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     revisits,
     examDate,
     updateRevisit,
+    updateLesson,
     updateLessonParts,
     importState,
   } = useStore();
   const {
     soundEnabled,
     toggleSound,
-    vfxEnabled,
-    toggleVfx,
     hapticsEnabled,
     toggleHaptics,
     playUiSound,
     triggerHaptic,
     triggerCompletionVfx,
-    emitButtonBurstVfx,
+    showToast,
   } = useSakugaFeedback();
 
   const today = todayStr();
@@ -1484,16 +1530,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const isBackupModalOpen = activeOverlay === 'calendar-backup';
 
   const backupFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [backupNotice, setBackupNotice] = useState<{
-    type: 'success' | 'error';
-    message: string;
-  } | null>(null);
-
-  useEffect(() => {
-    if (isBackupModalOpen) {
-      setBackupNotice(null);
-    }
-  }, [isBackupModalOpen]);
 
   useEffect(() => {
     if (!isMonthGridExpanded) {
@@ -1710,6 +1746,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     shiftHHMM(getDefaultStartTimeForDate(today, today), 45)
   );
   const [newSubjStudied, setNewSubjStudied] = useState(true);
+  const [newSubjConfidence, setNewSubjConfidence] = useState<'L' | 'M' | 'H' | ''>('');
 
   // Action Sheet & Edit/Delete Modals (driven by NavigationContext for back button & BottomNav hiding)
   const isActionMenuOpen = activeOverlay === 'calendar-task-menu';
@@ -1734,6 +1771,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const [editLessonId, setEditLessonId] = useState('');
   const [editPartId, setEditPartId] = useState('');
   const [editSubjStudied, setEditSubjStudied] = useState(false);
+  const [editSubjConfidence, setEditSubjConfidence] = useState<'L' | 'M' | 'H' | ''>('');
 
   // Automatic YouTube video duration lookup state (Add / Edit Subject Log)
   type VideoLookupState =
@@ -1950,11 +1988,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     if (actionTask.source === 'subject') {
       const entry = dailyEntries[actionTask.date];
       const log = (entry?.subjects || []).find((s) => s.id === actionTask.originalId);
+      const lessonObj = lessons.find((l) => l.id === (actionTask.lessonId || log?.lessonId));
       const durMins = Math.max(1, parseDurationToMinutes(log?.duration || actionTask.duration) || 45);
       setEditSubjId(actionTask.subjectId || log?.subjectId || '');
       setEditLessonId(actionTask.lessonId || log?.lessonId || '');
       setEditPartId(actionTask.partId || log?.partId || '');
       setEditSubjStudied(actionTask.done);
+      setEditSubjConfidence(log?.confidence || lessonObj?.confidence || '');
       setEditStartTime(startVal);
       setEditEndTime(shiftHHMM(startVal, durMins));
     } else if (actionTask.source === 'hour') {
@@ -1990,6 +2030,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
     if (actionTask.source === 'subject') {
       if (!editSubjId || !editLessonId) return;
+      const confValue = editSubjConfidence || undefined;
       const updatedSubjects = (baseEntry.subjects || []).map((s) => {
         if (s.id === actionTask.originalId) {
           return {
@@ -1998,6 +2039,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             lessonId: editLessonId,
             partId: editPartId || undefined,
             studied: editSubjStudied,
+            confidence: confValue,
             startTime: editStartTime || undefined,
             duration: formattedDuration,
           };
@@ -2005,6 +2047,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         return s;
       });
       updateEntryForDate(targetDate, { subjects: updatedSubjects });
+
+      if (editLessonId && confValue) {
+        updateLesson(editLessonId, { confidence: confValue });
+      }
 
       if (editLessonId && editPartId) {
         const lessonObj = lessons.find((l) => l.id === editLessonId);
@@ -2035,7 +2081,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       });
       updateEntryForDate(targetDate, { hours: updatedHours });
     }
-
+    showToast('Task saved');
     closeOverlay();
   };
 
@@ -2057,7 +2103,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       const updatedHours = (baseEntry.hours || []).filter((h) => h.id !== actionTask.originalId);
       updateEntryForDate(targetDate, { hours: updatedHours });
     }
-
+    showToast('Task deleted');
     closeOverlay();
   };
 
@@ -2409,6 +2455,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       saveFn(d, entriesDraft[d]);
     });
     saveFn(today, nextTodayEntry);
+    showToast(
+      tasksToMove.length > 1 ? `Moved ${tasksToMove.length} tasks` : 'Moved to Today'
+    );
   };
 
   const handleDismissCarryOver = (task: AgendaTask) => {
@@ -2425,6 +2474,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         subjects: (pastEntry.subjects || []).filter((s) => s.id !== task.originalId),
       });
     }
+    showToast('Task dismissed');
   };
 
   const handleReorderTimelineTask = (
@@ -2557,16 +2607,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-
-      setBackupNotice({
-        type: 'success',
-        message: `Backup downloaded (${subjects.length} subjects, ${lessons.length} lessons).`,
-      });
+      showToast('Backup downloaded');
     } catch {
-      setBackupNotice({
-        type: 'error',
-        message: 'Could not generate backup file. Please try again.',
-      });
+      showToast('Backup failed');
     }
   };
 
@@ -2580,21 +2623,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       const parsed = JSON.parse(text);
       const result = importState(parsed);
       if (result.ok && result.counts) {
-        setBackupNotice({
-          type: 'success',
-          message: `Backup restored: ${result.counts.subjects} subjects, ${result.counts.lessons} lessons, ${result.counts.days} days.`,
-        });
+        showToast(`Restored ${result.counts.lessons} lessons`);
       } else {
-        setBackupNotice({
-          type: 'error',
-          message: result.error || 'Could not restore this backup file.',
-        });
+        showToast(result.error || 'Restore failed');
       }
     } catch {
-      setBackupNotice({
-        type: 'error',
-        message: 'Invalid JSON file. Choose a backup exported from this app.',
-      });
+      showToast('Invalid backup file');
     }
   };
 
@@ -2724,6 +2758,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       };
 
       updateEntryForDate(targetDate, { hours: [...(baseEntry.hours || []), newHour] });
+      showToast('Task added');
       setNewTaskTitle('');
       setNewTaskDetail('');
       setNewTaskSubjectId('');
@@ -2732,6 +2767,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     } else {
       const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime);
       if (!newSubjId || !newLessonId || rangeMins === null) return;
+      const confValue = newSubjConfidence || undefined;
       const newLog: DailySubjectLog = {
         id: uid(),
         subjectId: newSubjId,
@@ -2739,6 +2775,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         partId: newPartId || undefined,
         studied: newSubjStudied,
         pastPaper: false,
+        confidence: confValue,
         startTime: newTaskStartTime || undefined,
         duration: formatMinutesAsDuration(rangeMins),
       };
@@ -2753,6 +2790,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
       updateEntryForDate(targetDate, { subjects: [...(baseEntry.subjects || []), newLog] });
 
+      if (newLessonId && confValue) {
+        updateLesson(newLessonId, { confidence: confValue });
+      }
+
       if (newLessonId && newPartId) {
         const lessonObj = lessons.find((l) => l.id === newLessonId);
         if (lessonObj && lessonObj.parts) {
@@ -2762,10 +2803,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           updateLessonParts(newLessonId, updatedParts);
         }
       }
-
+      showToast('Task added');
       setNewSubjId('');
       setNewLessonId('');
       setNewPartId('');
+      setNewSubjConfidence('');
       closeOverlay();
     }
   };
@@ -2839,7 +2881,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   );
 
   const dueRevisitsCard = showDueRevisitsStrip && (
-    <section className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+    <section className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
       <div className="px-4 sm:px-5 py-3 border-b border-[#EFECE6] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <RotateCcw size={15} className="text-[#181715] flex-shrink-0" />
@@ -2874,27 +2916,22 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               key={r.id}
               className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-3"
             >
-              <button
-                type="button"
-                onClick={(e) => {
+              <AppCheckbox
+                checked={false}
+                onChange={(_checked, el) => {
                   const isClearingAll = dueRevisits.length === 1;
                   updateRevisit(r.id, { done: true });
                   triggerCompletionVfx({
-                    targetEl: e.currentTarget,
+                    targetEl: el,
                     color: isClearingAll ? '#16A34A' : accentColor,
                     variant: isClearingAll ? 'milestone' : 'tick',
-                    title: isClearingAll ? 'All Due Reviews Complete!' : undefined,
-                    subtitle: isClearingAll ? 'Spaced repetition caught up for today' : undefined,
+                    title: isClearingAll ? 'All Due Reviews Done!' : undefined,
                   });
                 }}
-                aria-label={`Complete review for ${lesson?.name || 'lesson'}`}
-                className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
-              >
-                <span
-                  className="w-5 h-5 rounded-full border-[1.75px] bg-[#FFFDF9] block transition-colors group-hover:border-[#3D7F63]"
-                  style={{ borderColor: `${accentColor}88` }}
-                />
-              </button>
+                ariaLabel={`Complete review for ${lesson?.name || 'lesson'}`}
+                className="sk-row -ml-1 flex-shrink-0"
+                stopPropagation
+              />
 
               <div className="flex-1 min-w-0">
                 <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
@@ -2935,7 +2972,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const visibleCarryOverTasks = showAllCarryOver ? carryOverTasks : carryOverTasks.slice(0, 4);
 
   const carryOverCard = showCarryOverStrip && (
-    <section className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+    <section className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
       <div className="px-4 sm:px-5 py-3 border-b border-[#EFECE6] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Clock size={15} className="text-[#D97706] flex-shrink-0" />
@@ -2947,17 +2984,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget, { major: true });
-            handleMoveCarryOverToToday(carryOverTasks);
-          }}
-          className="sakuga-pressable inline-flex items-center gap-1 text-xs font-sans font-semibold text-[#181715] hover:text-[#57534E] cursor-pointer whitespace-nowrap"
+        <AppButton
+          variant="secondary"
+          onClick={() => handleMoveCarryOverToToday(carryOverTasks)}
+          className="sk-header flex-shrink-0"
         >
-          <span>{carryOverTasks.length > 1 ? 'Move all to Today' : 'Move to Today'}</span>
-          <ArrowRight size={13} />
-        </button>
+          <span className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span>{carryOverTasks.length > 1 ? 'Move all' : 'Move to Today'}</span>
+            <ArrowRight size={13} />
+          </span>
+        </AppButton>
       </div>
 
       <div className="divide-y divide-[#EFECE6]">
@@ -2972,18 +3008,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               key={task.id}
               className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-2.5 sm:gap-3"
             >
-              <button
-                type="button"
-                onClick={(e) => handleToggleTask(task, e.currentTarget)}
-                aria-label={`Mark ${task.title} complete`}
+              <AppCheckbox
+                checked={false}
+                onChange={() => handleToggleTask(task)}
+                ariaLabel={`Mark ${task.title} complete`}
                 title="Mark complete"
-                className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-xl hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 group"
-              >
-                <span
-                  className="w-5 h-5 rounded-full border-[1.75px] bg-[#FFFDF9] block transition-colors group-hover:border-[#16A34A]"
-                  style={{ borderColor: `${task.accentColor}88` }}
-                />
-              </button>
+                className="sk-row -ml-1 flex-shrink-0"
+                stopPropagation
+              />
 
               <div className="flex-1 min-w-0">
                 <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
@@ -3012,18 +3044,15 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </div>
               </div>
 
-              <div className="flex items-center gap-1 flex-shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget);
-                    handleMoveCarryOverToToday([task]);
-                  }}
+              <div className="flex items-center gap-1.5 flex-shrink-0">
+                <AppButton
+                  variant="secondary"
+                  onClick={() => handleMoveCarryOverToToday([task])}
                   title="Move to Today's schedule"
-                  className="sakuga-pressable min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[11px] font-sans font-semibold text-[#181715] cursor-pointer whitespace-nowrap"
+                  className="sk-header"
                 >
                   Move
-                </button>
+                </AppButton>
                 <button
                   type="button"
                   onClick={() => handleDismissCarryOver(task)}
@@ -3055,13 +3084,13 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     <div className="flex flex-col gap-3.5 sm:gap-4.5">
       {/* Top Workspace Strip: Date Summary, Segmented Switcher & Tools Menu */}
       <div className="flex flex-col gap-2.5 sm:gap-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 py-0.5">
           <div className="min-w-0">
-            <div className="font-sans text-sm sm:text-base font-bold text-[#181715] leading-snug truncate">
+            <div className="font-sans text-[15px] sm:text-[17px] font-bold text-[#181715] tracking-tight leading-tight truncate">
               <span className="sm:hidden">{formattedHeaderDate}</span>
               <span className="hidden sm:inline">{formattedHeaderDateLong}</span>
             </div>
-            <div className="text-[11px] sm:text-xs font-sans text-[#78716C] tabular-nums mt-0.5">
+            <div className="text-[12px] sm:text-[12.5px] font-sans font-medium text-[#78716C] tabular-nums mt-0.5 leading-tight truncate">
               {tasksTotalCount > 0 ? (
                 <>
                   <RollingNumber value={tasksCompletedCount} />/
@@ -3072,9 +3101,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-shrink-0">
+          <div className="flex items-center gap-2 flex-shrink-0">
             {/* Segmented View Filter */}
-            <SakugaSegmentedControl
+            <AppSegmentedControl
+              label="Agenda view"
               value={filterMode === 'custom' ? '' : filterMode}
               onChange={(nextId) => {
                 if (nextId === 'today') {
@@ -3092,7 +3122,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 { id: 'tomorrow', label: 'Tomorrow' },
                 { id: 'all', label: 'Upcoming' },
               ]}
-              buttonClassName="min-h-[30px] px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-sans font-semibold"
             />
 
             {/* Desktop Utility Icon Actions */}
@@ -3171,58 +3200,60 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 triggerHaptic('light');
                 openOverlay('calendar-tools');
               }}
-              className={`sakuga-pressable lg:hidden w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+              className={`sakuga-pressable lg:hidden w-[38px] h-[38px] rounded-[14px] border flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer ${
                 isToolsMenuOpen || isSearchOpen || isBackupModalOpen
                   ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
-                  : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
+                  : 'bg-[#FFFDF9] text-[#44403C] border-[#DFDAD0] hover:text-[#181715] hover:bg-[#EDEAE2]'
               }`}
               title="Tools & Calendar options"
               aria-label="Tools & Calendar options"
             >
-              <MoreHorizontal size={16} />
+              <MoreHorizontal size={17} strokeWidth={2.2} />
             </button>
           </div>
         </div>
 
         {/* Collapsible Search Input */}
         <SmoothAccordion isOpen={isSearchOpen}>
-          <div className="flex items-center gap-2 bg-[#FFFDF9] border border-[#E4E0D8] focus-within:border-[#181715] rounded-xl px-3.5 py-2 transition-colors">
-            <Search size={15} className="text-[#78716C] flex-shrink-0" />
-            <input
-              type="text"
+          <div className="flex items-center gap-2 py-1">
+            <AppInput
+              label="Search"
+              type="search"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={setSearchQuery}
               placeholder="Search tasks, lessons, or subjects..."
-              className="flex-1 bg-transparent border-none text-sm text-[#181715] focus:outline-none placeholder:text-[#78716C] p-0"
               autoFocus
+              className="sk-block flex-1"
             />
             <button
               type="button"
               onClick={() => (searchQuery ? setSearchQuery('') : closeOverlay())}
-              className="p-1 text-[#78716C] hover:text-[#181715] cursor-pointer"
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer flex-shrink-0"
               aria-label={searchQuery ? 'Clear search' : 'Close search'}
             >
-              <X size={14} />
+              <X size={16} />
             </button>
           </div>
         </SmoothAccordion>
 
-        {/* Unified Week Strip Card with Month Toggle & Week Steppers */}
-        <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl shadow-[0_1px_2px_rgba(24,23,21,0.03)] overflow-hidden">
-          <div className="px-3 pt-2 pb-1.5 flex items-center justify-between border-b border-[#EFECE6]">
-            <div className="flex items-center gap-2 min-w-0">
+        {/* Frameless Editorial 7-Day Week Strip */}
+        <div className="space-y-2.5 pt-0.5">
+          <div className="px-0.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={handleToggleMonthGrid}
                 aria-expanded={isMonthGridExpanded}
-                className="lg:pointer-events-none lg:cursor-default inline-flex items-center gap-1 text-xs font-sans font-bold text-[#181715] hover:text-[#57534E] transition-colors cursor-pointer"
+                className="lg:pointer-events-none lg:cursor-default inline-flex items-center gap-1.5 text-[17px] font-sans font-bold text-[#181715] tracking-tight hover:text-[#57534E] transition-colors cursor-pointer"
               >
                 <span>
-                  {viewingMonthName} <span className="text-[#78716C] font-semibold tabular-nums">{viewingYear}</span>
+                  {viewingMonthName}{' '}
+                  <span className="font-bold text-[#181715] tabular-nums">{viewingYear}</span>
                 </span>
                 <ChevronDown
-                  size={13}
-                  className={`lg:hidden text-[#78716C] transition-transform duration-200 ${
+                  size={15}
+                  strokeWidth={2.2}
+                  className={`lg:hidden text-[#57534E] transition-transform duration-200 ${
                     isMonthGridExpanded ? 'rotate-180' : ''
                   }`}
                 />
@@ -3235,65 +3266,65 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     setSelectedDate(today);
                     setFilterMode('today');
                   }}
-                  className="text-[11px] font-sans font-semibold text-[#57534E] hover:text-[#181715] underline underline-offset-2 cursor-pointer"
+                  className="text-xs font-sans font-semibold text-[#57534E] hover:text-[#181715] underline underline-offset-2 cursor-pointer"
                 >
                   Today
                 </button>
               )}
             </div>
 
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => handleShiftWeek(-7)}
-                className="sakuga-pressable w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+                className="sakuga-pressable w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
                 aria-label="Previous week"
                 title="Previous week"
               >
-                <ChevronLeft size={15} />
+                <ChevronLeft size={16} />
               </button>
               <button
                 type="button"
                 onClick={() => handleShiftWeek(7)}
-                className="sakuga-pressable w-7 h-7 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+                className="sakuga-pressable w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
                 aria-label="Next week"
                 title="Next week"
               >
-                <ChevronRight size={15} />
+                <ChevronRight size={16} />
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 px-1.5 py-1.5">
+          <div className="grid grid-cols-7 gap-1">
             {weekStripDays.map((day) => (
               <button
                 key={day.dateStr}
                 type="button"
                 onClick={() => handleSelectCalendarDate(day.dateStr)}
-                className={`sakuga-pressable min-h-[48px] rounded-xl flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer select-none ${
+                className={`sakuga-pressable min-h-[56px] py-2 rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all cursor-pointer select-none ${
                   day.isSelected
-                    ? 'bg-[#181715] text-[#FFFDF9]'
+                    ? 'bg-[#181715] text-[#FFFDF9] shadow-[0_6px_14px_-6px_rgba(24,23,21,0.34)]'
                     : day.isToday
-                    ? 'bg-[#EDEAE2] text-[#181715] ring-1 ring-[#181715]/20'
-                    : 'text-[#57534E] hover:bg-[#F6F4EF] hover:text-[#181715]'
+                    ? 'bg-[#E8E4DA] text-[#181715]'
+                    : 'text-[#57534E] hover:bg-[#EDEAE2]/80 hover:text-[#181715]'
                 }`}
               >
                 <span
-                  className={`text-[10px] font-sans font-semibold uppercase ${
+                  className={`text-[11px] font-sans font-medium leading-none ${
                     day.isSelected ? 'text-[#FFFDF9]/75' : 'text-[#78716C]'
                   }`}
                 >
                   {day.dayShort}
                 </span>
-                <span className="text-sm font-sans font-bold tabular-nums leading-none">
+                <span className="text-[15px] font-sans font-bold tabular-nums leading-none">
                   {day.dayNumber}
                 </span>
                 <span
-                  className={`w-1 h-1 rounded-full mt-0.5 ${
+                  className={`w-1 h-1 rounded-full ${
                     day.hasTasks
                       ? day.isSelected
                         ? 'bg-[#FFFDF9]'
-                        : 'bg-[#181715]'
+                        : 'bg-[#181715]/70'
                       : 'bg-transparent'
                   }`}
                 />
@@ -3376,17 +3407,15 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   : 'Schedule a lesson part or study block to build your day.'}
               </p>
               {!searchQuery.trim() && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget, { major: true });
-                    openOverlay('calendar-add-task');
-                  }}
-                  className="sakuga-pressable min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] text-xs font-sans font-bold hover:bg-[#2E2C28] cursor-pointer"
+                <AppButton
+                  onClick={() => openOverlay('calendar-add-task')}
+                  className="sk-compact sk-primary-solid"
                 >
-                  <Plus size={14} strokeWidth={2.4} />
-                  <span>Add Task</span>
-                </button>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Plus size={14} strokeWidth={2.4} />
+                    <span>Add Task</span>
+                  </span>
+                </AppButton>
               )}
             </div>
           ) : filterMode !== 'all' && !searchQuery.trim() ? (
@@ -3394,9 +3423,51 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               const timedTasks = tasksToRender.filter((t) => t.startMinutes !== null);
               const unscheduledTasks = tasksToRender.filter((t) => t.startMinutes === null);
               const isViewingToday = activeTargetDate === today;
+              const nonBreakTasks = tasksToRender.filter((t) => !t.isBreak);
+              const unfinishedTimed = nonBreakTasks
+                .filter((t) => !t.done && t.startMinutes !== null)
+                .sort((a, b) => (a.startMinutes ?? 0) - (b.startMinutes ?? 0));
+              const nextTask =
+                unfinishedTimed[0] ?? nonBreakTasks.find((t) => !t.done) ?? null;
+              const nextTaskStartLabel = nextTask
+                ? nextTask.timeRangeLabel?.split('–')[0]?.trim() ||
+                  nextTask.timeRangeLabel ||
+                  nextTask.startTime ||
+                  'Unscheduled'
+                : '';
 
               return (
                 <section className="flex flex-col gap-3">
+                  {/* Single compact dark photo "Next up" card above the timeline */}
+                  {nonBreakTasks.length > 0 && (
+                    <div className="relative rounded-2xl overflow-hidden bg-[#1D201B] text-[#FFFDF9] px-4 py-3.5 shadow-[0_10px_24px_-14px_rgba(24,23,21,0.36)]">
+                      <CrispPhotoBackdrop objectPosition="center 52%" />
+                      <div className="relative z-10 min-w-0">
+                        <div className="text-[11px] font-sans font-medium text-[#FFFDF9]/75 leading-none">
+                          Next up
+                        </div>
+                        {nextTask ? (
+                          <>
+                            <div className="mt-1.5 font-sans text-sm sm:text-[15px] font-bold text-[#FFFDF9] leading-snug truncate">
+                              {nextTask.title}
+                            </div>
+                            <div className="mt-1 flex items-center gap-1.5 text-xs font-sans text-[#FFFDF9]/80 tabular-nums truncate">
+                              <span className="truncate">{nextTask.subjectLabel}</span>
+                              <span aria-hidden="true" className="opacity-60">
+                                ·
+                              </span>
+                              <span className="whitespace-nowrap">{nextTaskStartLabel}</span>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="mt-1.5 font-sans text-sm sm:text-[15px] font-bold text-[#FFFDF9] leading-snug">
+                            All done for today
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between px-1 select-none">
                     <h2 className="font-sans font-bold text-xs uppercase tracking-wider text-[#78716C] m-0">
                       Schedule
@@ -3410,8 +3481,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </div>
 
                   {unscheduledTasks.length > 0 && (
-                    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
-                      <div className="px-4 sm:px-5 py-2.5 border-b border-[#EFECE6] flex items-center justify-between gap-2 bg-[#F6F4EF]/60">
+                    <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+                      <div className="px-4 sm:px-5 py-2.5 border-b border-[#EFECE6] flex items-center justify-between gap-2 bg-[#F6F4EF]/60 rounded-t-2xl">
                         <div className="flex items-center gap-1.5 text-xs font-sans font-semibold text-[#57534E]">
                           <Clock size={13} className="text-[#78716C]" />
                           <span>Unscheduled</span>
@@ -3460,7 +3531,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 )}
               </div>
 
-              <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+              <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
                 {tasksToRender.map((task) => (
                   <AgendaTaskRow
                     key={task.id}
@@ -3487,7 +3558,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               Today Tools
             </h3>
             <p className="text-xs font-sans text-[#78716C] m-0 mt-0.5">
-              Effects, sound &amp; agenda utilities
+              Sound, haptics &amp; agenda utilities
             </p>
           </div>
           <button
@@ -3546,27 +3617,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
           <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
-              <Zap size={16} />
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="font-sans font-bold text-sm text-[#181715]">
-                Sakuga VFX
-              </div>
-              <div className="text-xs font-sans text-[#78716C]">
-                {vfxEnabled
-                  ? 'On · B&W manga ink bursts, clouds & SFX'
-                  : 'Off · Clean reduced visual motion'}
-              </div>
-            </div>
-            <SakugaSwitch
-              checked={vfxEnabled}
-              onToggle={toggleVfx}
-              ariaLabel="Toggle Sakuga VFX"
-            />
-          </div>
-
-          <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
-            <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
               {soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
             </div>
             <div className="flex-1 min-w-0">
@@ -3579,7 +3629,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   : 'Muted · Visual & haptic feedback only'}
               </div>
             </div>
-            <SakugaSwitch
+            <AppSwitch
               checked={soundEnabled}
               onToggle={toggleSound}
               ariaLabel="Toggle sound effects"
@@ -3600,7 +3650,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   : 'Off · No device vibration'}
               </div>
             </div>
-            <SakugaSwitch
+            <AppSwitch
               checked={hapticsEnabled}
               onToggle={toggleHaptics}
               ariaLabel="Toggle haptic vibrations"
@@ -3692,36 +3742,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             </span>
           </div>
 
-          {backupNotice && (
-            <div
-              role="status"
-              className={`rounded-xl border px-3.5 py-2.5 flex items-start gap-2 text-xs font-sans ${
-                backupNotice.type === 'success'
-                  ? 'bg-[#EEF6F2] border-[#CFE3D8] text-[#2B634B]'
-                  : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
-              }`}
+          <div className="flex flex-col gap-3">
+            <AppButton
+              onClick={handleDownloadBackup}
+              className="sk-full sk-primary-solid"
             >
-              {backupNotice.type === 'success' ? (
-                <Check size={15} strokeWidth={2.5} className="mt-0.5 flex-shrink-0" />
-              ) : (
-                <AlertCircle size={15} strokeWidth={2.2} className="mt-0.5 flex-shrink-0" />
-              )}
-              <span className="font-medium leading-snug">{backupNotice.message}</span>
-            </div>
-          )}
-
-          <div className="flex flex-col gap-2.5">
-            <button
-              type="button"
-              onClick={(e) => {
-                emitButtonBurstVfx(e.currentTarget, { major: true });
-                handleDownloadBackup();
-              }}
-              className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] font-sans font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Download size={16} />
-              <span>Download Backup (.json)</span>
-            </button>
+              <span className="inline-flex items-center justify-center gap-2">
+                <Download size={16} />
+                <span>Download Backup (.json)</span>
+              </span>
+            </AppButton>
 
             <input
               ref={backupFileInputRef}
@@ -3731,17 +3761,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               className="hidden"
             />
 
-            <button
-              type="button"
-              onClick={(e) => {
-                emitButtonBurstVfx(e.currentTarget, { major: true });
-                backupFileInputRef.current?.click();
-              }}
-              className="sakuga-pressable w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-[#181715] font-sans font-bold text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            <AppButton
+              variant="secondary"
+              onClick={() => backupFileInputRef.current?.click()}
+              className="sk-full"
             >
-              <Upload size={16} />
-              <span>Restore from File (.json)</span>
-            </button>
+              <span className="inline-flex items-center justify-center gap-2">
+                <Upload size={16} />
+                <span>Restore from File (.json)</span>
+              </span>
+            </AppButton>
           </div>
 
           <p className="text-[11px] font-sans text-[#78716C] leading-relaxed m-0">
@@ -3801,16 +3830,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget, { major: true });
-            closeOverlay();
-          }}
-          className="sakuga-pressable mt-6 w-full min-h-[44px] py-2.5 bg-[#181715] text-[#FFFDF9] font-sans font-bold text-sm rounded-xl hover:bg-[#2E2C28] cursor-pointer"
-        >
-          Done
-        </button>
+        <div className="mt-6">
+          <AppButton
+            onClick={() => {
+              showToast('Reflections saved');
+              closeOverlay();
+            }}
+            className="sk-full sk-primary-solid"
+          >
+            Done
+          </AppButton>
+        </div>
       </SpringModal>
 
       {/* Add Task / Subject Log Modal */}
@@ -3833,7 +3863,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 </button>
               </div>
 
-              <SakugaSegmentedControl
+              <AppSegmentedControl
+                label="Entry type"
                 value={addMode}
                 onChange={(nextMode) => {
                   setAddMode(nextMode);
@@ -3851,7 +3882,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 ]}
                 fullWidth
                 className="mb-4"
-                buttonClassName="min-h-[34px] py-1.5 text-xs font-bold"
               />
 
               <form onSubmit={handleCreateTask} className="space-y-3.5">
@@ -3861,13 +3891,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                         Task Title
                       </label>
-                      <input
-                        type="text"
-                        required
+                      <AppInput
+                        label="Task Title"
                         value={newTaskTitle}
-                        onChange={(e) => setNewTaskTitle(e.target.value)}
+                        onChange={setNewTaskTitle}
                         placeholder="e.g. Physics Past Paper 2021"
-                        className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3.5 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                         autoFocus
                       />
                     </div>
@@ -3876,12 +3904,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                         Details / Notes (Optional)
                       </label>
-                      <input
-                        type="text"
+                      <AppInput
+                        label="Details / Notes"
                         value={newTaskDetail}
-                        onChange={(e) => setNewTaskDetail(e.target.value)}
+                        onChange={setNewTaskDetail}
                         placeholder="e.g. Structured Essay questions 1 to 4"
-                        className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3.5 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                       />
                     </div>
 
@@ -4060,6 +4087,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                                   const initialPartId = initialPart ? initialPart.id : '';
                                   setNewPartId(initialPartId);
                                   setNewSubjStudied(initialPart ? !!initialPart.watched : false);
+                                  setNewSubjConfidence(chosen?.confidence || '');
                                   resolveVideoDurationForPart(lId, initialPart, 'add', {
                                     fallbackToDefaultEnd: true,
                                   });
@@ -4241,27 +4269,42 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       })()}
                     </div>
 
-                    <div className="flex items-center gap-5 pt-2 border-t border-[#EFECE6]">
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-sans font-medium text-[#181715]">
-                        <input
-                          type="checkbox"
-                          checked={newSubjStudied}
-                          onChange={(e) => setNewSubjStudied(e.target.checked)}
-                          className="rounded accent-[#181715]"
-                        />
+                    <div className="pt-2 border-t border-[#EFECE6] space-y-3">
+                      <AppCheckbox
+                        checked={newSubjStudied}
+                        onChange={setNewSubjStudied}
+                        className="sk-compact"
+                      >
                         Watched / Done
-                      </label>
+                      </AppCheckbox>
+
+                      <div>
+                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
+                          Confidence
+                        </label>
+                        <AppRadioGroup
+                          label="Confidence"
+                          value={newSubjConfidence}
+                          onChange={(val) => setNewSubjConfidence(val as 'L' | 'M' | 'H')}
+                          options={[
+                            { value: 'L', label: 'Low' },
+                            { value: 'M', label: 'Medium' },
+                            { value: 'H', label: 'High' },
+                          ]}
+                          className="sk-inline"
+                        />
+                      </div>
                     </div>
                   </>
                 )}
 
                 <div className="pt-2">
-                  <button
+                  <AppButton
                     type="submit"
-                    onClick={(e) => emitButtonBurstVfx(e.currentTarget, { major: true })}
                     disabled={
                       addMode === 'task'
-                        ? getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
+                        ? !newTaskTitle.trim() ||
+                          getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
                         : getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime) === null ||
                           !newSubjId ||
                           !newLessonId ||
@@ -4269,10 +4312,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                           lessons.filter((l) => l.subjectId === newSubjId).length === 0 ||
                           (lessons.find((l) => l.id === newLessonId)?.parts || []).length === 0
                     }
-                    className="sakuga-pressable w-full min-h-[44px] py-2.5 font-sans font-bold text-sm rounded-xl cursor-pointer bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed"
+                    className="sk-full sk-primary-solid"
                   >
                     Add Task
-                  </button>
+                  </AppButton>
                 </div>
               </form>
       </SpringModal>
@@ -4693,16 +4736,31 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       })()}
                     </div>
 
-                    <div className="flex items-center gap-5 pt-2 border-t border-[#EFECE6]">
-                      <label className="flex items-center gap-2 cursor-pointer text-xs font-sans font-medium text-[#181715]">
-                        <input
-                          type="checkbox"
-                          checked={editSubjStudied}
-                          onChange={(e) => setEditSubjStudied(e.target.checked)}
-                          className="rounded accent-[#181715]"
-                        />
+                    <div className="pt-2 border-t border-[#EFECE6] space-y-3">
+                      <AppCheckbox
+                        checked={editSubjStudied}
+                        onChange={setEditSubjStudied}
+                        className="sk-compact"
+                      >
                         Watched / Done
-                      </label>
+                      </AppCheckbox>
+
+                      <div>
+                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
+                          Confidence
+                        </label>
+                        <AppRadioGroup
+                          label="Confidence"
+                          value={editSubjConfidence}
+                          onChange={(val) => setEditSubjConfidence(val as 'L' | 'M' | 'H')}
+                          options={[
+                            { value: 'L', label: 'Low' },
+                            { value: 'M', label: 'Medium' },
+                            { value: 'H', label: 'High' },
+                          ]}
+                          className="sk-inline"
+                        />
+                      </div>
                     </div>
                   </>
                 ) : (
@@ -4711,13 +4769,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                         Task Title
                       </label>
-                      <input
-                        type="text"
-                        required
+                      <AppInput
+                        label="Task Title"
                         value={editTaskTitle}
-                        onChange={(e) => setEditTaskTitle(e.target.value)}
+                        onChange={setEditTaskTitle}
                         placeholder="e.g. Physics Revision"
-                        className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3.5 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                         autoFocus
                       />
                     </div>
@@ -4726,12 +4782,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
                         Details / Notes (Optional)
                       </label>
-                      <input
-                        type="text"
+                      <AppInput
+                        label="Details / Notes"
                         value={editTaskDetail}
-                        onChange={(e) => setEditTaskDetail(e.target.value)}
+                        onChange={setEditTaskDetail}
                         placeholder="e.g. Questions 1 to 5"
-                        className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3.5 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
                       />
                     </div>
 
@@ -4832,22 +4887,24 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   </>
                 )}
 
-                <div className="flex gap-2 justify-end pt-3 border-t border-[#EFECE6]">
-                  <button
-                    type="button"
+                <div className="flex gap-2.5 justify-end pt-3 border-t border-[#EFECE6]">
+                  <AppButton
+                    variant="secondary"
                     onClick={closeOverlay}
-                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                    className="sk-compact"
                   >
                     Cancel
-                  </button>
-                  <button
+                  </AppButton>
+                  <AppButton
                     type="submit"
-                    onClick={(e) => emitButtonBurstVfx(e.currentTarget, { major: true })}
-                    disabled={getDurationMinutesFromRange(editStartTime, editEndTime) === null}
-                    className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl hover:bg-[#2E2C28] disabled:bg-[#E4E0D8] disabled:text-[#A8A29E] disabled:cursor-not-allowed cursor-pointer"
+                    disabled={
+                      getDurationMinutesFromRange(editStartTime, editEndTime) === null ||
+                      (modalActionTask.source === 'hour' && !editTaskTitle.trim())
+                    }
+                    className="sk-compact sk-primary-solid"
                   >
                     Save Changes
-                  </button>
+                  </AppButton>
                 </div>
               </form>
             </>
@@ -4879,21 +4936,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               </div>
             </div>
 
-            <div className="flex gap-2 justify-end mt-5">
-              <button
-                type="button"
+            <div className="flex gap-2.5 justify-end mt-5">
+              <AppButton
+                variant="secondary"
                 onClick={closeOverlay}
-                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
+                className="sk-compact"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AppButton>
+              <AppButton
                 onClick={handleConfirmDelete}
-                className="sakuga-pressable min-h-[40px] bg-[#DC2626] hover:bg-[#B91C1C] text-[#FFFDF9] font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
+                className="sk-compact sk-danger"
               >
                 Delete
-              </button>
+              </AppButton>
             </div>
           </>
         )}

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 
-export type Tab = 'calendar' | 'stats' | 'revisit' | 'lessons';
+export type Tab = 'home' | 'calendar' | 'stats' | 'revisit' | 'lessons';
 
 export interface HistoryNavState {
   appletNavId: string;
@@ -38,7 +38,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
     return {
       appletNavId: APPLET_NAV_ID,
-      tab: 'calendar',
+      tab: 'home',
       subjectId: null,
       overlay: null,
       overlayData: null,
@@ -59,7 +59,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     if (!raw || raw.appletNavId !== APPLET_NAV_ID) {
       const initial: HistoryNavState = {
         appletNavId: APPLET_NAV_ID,
-        tab: 'calendar',
+        tab: 'home',
         subjectId: null,
         overlay: null,
         overlayData: null,
@@ -79,7 +79,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       } else {
         const rootState: HistoryNavState = {
           appletNavId: APPLET_NAV_ID,
-          tab: 'calendar',
+          tab: 'home',
           subjectId: null,
           overlay: null,
           overlayData: null,

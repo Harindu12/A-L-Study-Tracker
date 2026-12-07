@@ -1,8 +1,10 @@
+import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, PartMediaResolutionLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -361,9 +363,856 @@ async function fetchYouTubeDurationMetadata(videoId: string): Promise<{
   return { durationSeconds: null, isLive: false };
 }
 
+type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'unavailable';
+
+interface AnalyzePartInput {
+  id: string;
+  name: string;
+  title?: string;
+  videoLink?: string;
+  userContext?: string;
+}
+
+interface AnalyzedPartOutput {
+  id: string;
+  aiPoints: string[];
+  aiFocusPoints: string[];
+  aiSpecialPoints: string[];
+  aiSourceMode: StudySheetSourceMode;
+  aiUpdatedAt: string;
+}
+
+interface YouTubeCaptionTrack {
+  baseUrl?: string;
+  languageCode?: string;
+  kind?: string;
+}
+
+interface YouTubeRichContext {
+  title: string;
+  authorName: string;
+  description: string;
+  durationSeconds: number | null;
+  isUnlisted: boolean | null;
+  transcript: string;
+  captionLang: string | null;
+}
+
+const GEMINI_TEXT_MODEL = 'gemini-3.1-flash-lite';
+const MAX_PARTS_PER_REQUEST = 24;
+const MAX_TRANSCRIPT_CHARS = 18000;
+const MAX_DESCRIPTION_CHARS = 3500;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+      timeout: 45000,
+      retryOptions: {
+        attempts: 2,
+        initialDelay: 0.6,
+        maxDelay: 2,
+      },
+    },
+  });
+}
+
+function safeParseJsonObject(raw: string | undefined): Record<string, unknown> {
+  const text = (raw || '').trim();
+  if (!text) return {};
+  const cleaned = text
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        const parsed = JSON.parse(cleaned.slice(start, end + 1));
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : {};
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  }
+}
+
+function classifyGeminiError(err: unknown): {
+  status: number;
+  message: string;
+  isVideoAccessIssue: boolean;
+  isFatalKeyOrQuota: boolean;
+} {
+  const msg = err instanceof Error ? err.message : String(err || 'Unknown AI error');
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key not valid') ||
+    lower.includes('invalid api key')
+  ) {
+    return {
+      status: 400,
+      message: 'Your Gemini API key appears invalid. Please check it in Settings > Secrets.',
+      isVideoAccessIssue: false,
+      isFatalKeyOrQuota: true,
+    };
+  }
+
+  if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+    return {
+      status: 429,
+      message: 'Gemini API rate limit or daily quota reached. Please wait a moment and retry.',
+      isVideoAccessIssue: false,
+      isFatalKeyOrQuota: true,
+    };
+  }
+
+  if (
+    lower.includes('permission_denied') &&
+    !lower.includes('video') &&
+    !lower.includes('youtube') &&
+    !lower.includes('file') &&
+    !lower.includes('uri')
+  ) {
+    return {
+      status: 403,
+      message: 'Gemini API permission denied. Please verify your API key in Settings > Secrets.',
+      isVideoAccessIssue: false,
+      isFatalKeyOrQuota: true,
+    };
+  }
+
+  if (lower.includes('abort') || lower.includes('timeout') || lower.includes('timed out')) {
+    return {
+      status: 504,
+      message: 'Video analysis took too long to respond. Please retry in a moment.',
+      isVideoAccessIssue: false,
+      isFatalKeyOrQuota: false,
+    };
+  }
+
+  const isVideoAccessIssue =
+    lower.includes('youtube') ||
+    lower.includes('file_uri') ||
+    lower.includes('fileuri') ||
+    lower.includes('video') ||
+    lower.includes('unlisted') ||
+    lower.includes('private') ||
+    lower.includes('unavailable') ||
+    lower.includes('cannot access') ||
+    lower.includes('unable to process') ||
+    lower.includes('invalid argument') ||
+    lower.includes('400') ||
+    lower.includes('403') ||
+    lower.includes('404');
+
+  return {
+    status: 502,
+    message: msg.length > 220 ? `${msg.slice(0, 220)}...` : msg,
+    isVideoAccessIssue,
+    isFatalKeyOrQuota: false,
+  };
+}
+
+async function withGeminiRetry<T>(fn: () => Promise<T>, maxAttempts = 1): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      const classified = classifyGeminiError(err);
+      if (classified.isFatalKeyOrQuota || classified.isVideoAccessIssue || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 600 * attempt));
+    }
+  }
+  throw lastError;
+}
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) ? String.fromCharCode(n) : '';
+    });
+}
+
+function formatMsTimestamp(ms: number): string {
+  const totalSecs = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hours > 0) {
+    return `${hours}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function sampleLongTranscript(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const third = Math.floor((maxChars - 120) / 3);
+  const start = text.slice(0, third);
+  const midStart = Math.floor(text.length / 2 - third / 2);
+  const middle = text.slice(midStart, midStart + third);
+  const end = text.slice(text.length - third);
+  return `${start}\n\n[...middle section sampled...]\n\n${middle}\n\n[...later section sampled...]\n\n${end}`;
+}
+
+function pickBestCaptionTrack(tracks: YouTubeCaptionTrack[]): YouTubeCaptionTrack | null {
+  const valid = tracks.filter((t) => typeof t.baseUrl === 'string' && t.baseUrl.startsWith('https://'));
+  if (valid.length === 0) return null;
+
+  const isManual = (t: YouTubeCaptionTrack) => !t.kind || t.kind !== 'asr';
+  const lang = (t: YouTubeCaptionTrack) => (t.languageCode || '').toLowerCase();
+
+  return (
+    valid.find((t) => isManual(t) && lang(t).startsWith('en')) ||
+    valid.find((t) => isManual(t)) ||
+    valid.find((t) => lang(t).startsWith('en')) ||
+    valid[0]
+  );
+}
+
+async function fetchCaptionText(track: YouTubeCaptionTrack): Promise<string> {
+  if (!track.baseUrl) return '';
+
+  // Try JSON3 first for crisp timestamps
+  try {
+    const url = track.baseUrl.includes('fmt=') ? track.baseUrl : `${track.baseUrl}&fmt=json3`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    if (res.ok) {
+      const raw = await res.text();
+      if (raw.trim().startsWith('{')) {
+        const parsed = JSON.parse(raw) as {
+          events?: Array<{
+            tStartMs?: number;
+            segs?: Array<{ utf8?: string }>;
+          }>;
+        };
+        const lines: string[] = [];
+        let lastStampedBucket = -1;
+        for (const ev of parsed.events || []) {
+          const text = (ev.segs || [])
+            .map((s) => s.utf8 || '')
+            .join('')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!text || text === '\n') continue;
+          const ms = typeof ev.tStartMs === 'number' ? ev.tStartMs : 0;
+          const bucket = Math.floor(ms / 30000);
+          if (bucket > lastStampedBucket) {
+            lastStampedBucket = bucket;
+            lines.push(`[${formatMsTimestamp(ms)}] ${text}`);
+          } else {
+            lines.push(text);
+          }
+        }
+        const joined = lines.join(' ').replace(/\s+\[/g, '\n[').trim();
+        if (joined.length >= 20) {
+          return sampleLongTranscript(joined, MAX_TRANSCRIPT_CHARS);
+        }
+      }
+    }
+  } catch {
+    // Fall back to XML caption track
+  }
+
+  try {
+    const res = await fetch(track.baseUrl, { signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return '';
+    const xml = await res.text();
+    const lines: string[] = [];
+    const regex = /<text\b([^>]*)>([\s\S]*?)<\/text>/g;
+    let match: RegExpExecArray | null;
+    let lastBucket = -1;
+    while ((match = regex.exec(xml)) !== null) {
+      const attrs = match[1] || '';
+      const startMatch = attrs.match(/start="([\d.]+)"/);
+      const startSec = startMatch ? Number(startMatch[1]) : 0;
+      const clean = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, ' '))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!clean) continue;
+      const bucket = Math.floor(startSec / 30);
+      if (bucket > lastBucket) {
+        lastBucket = bucket;
+        lines.push(`[${formatMsTimestamp(startSec * 1000)}] ${clean}`);
+      } else {
+        lines.push(clean);
+      }
+    }
+    const joined = lines.join(' ').replace(/\s+\[/g, '\n[').trim();
+    return joined.length >= 20 ? sampleLongTranscript(joined, MAX_TRANSCRIPT_CHARS) : '';
+  } catch {
+    return '';
+  }
+}
+
+function extractPlayerResponseFromWatchHtml(html: string): Record<string, any> | null {
+  const markers = ['var ytInitialPlayerResponse = ', 'ytInitialPlayerResponse = '];
+  for (const marker of markers) {
+    const idx = html.indexOf(marker);
+    if (idx < 0) continue;
+    const jsonStart = html.indexOf('{', idx + marker.length);
+    if (jsonStart < 0) continue;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = jsonStart; i < html.length && i < jsonStart + 1_200_000; i++) {
+      const ch = html[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === '\\') {
+          escaped = true;
+        } else if (ch === '"') {
+          inString = false;
+        }
+      } else {
+        if (ch === '"') {
+          inString = true;
+        } else if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            try {
+              return JSON.parse(html.slice(jsonStart, i + 1)) as Record<string, any>;
+            } catch {
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function fetchYouTubeRichContext(videoId: string): Promise<YouTubeRichContext> {
+  let title = '';
+  let authorName = '';
+  let description = '';
+  let durationSeconds: number | null = null;
+  let isUnlisted: boolean | null = null;
+  let tracks: YouTubeCaptionTrack[] = [];
+
+  const canonicalUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+
+  const oembedPromise = fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalUrl)}&format=json`, {
+    signal: AbortSignal.timeout(3500),
+  })
+    .then(async (r) => (r.ok ? ((await r.json()) as Record<string, unknown>) : null))
+    .catch(() => null);
+
+  const playerPromise = fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept-Language': 'en-US,en;q=0.9',
+      'User-Agent': 'com.google.android.youtube/19.09.37 (Linux; U; Android 11) gzip',
+    },
+    body: JSON.stringify({
+      videoId,
+      context: {
+        client: {
+          clientName: 'ANDROID',
+          clientVersion: '19.09.37',
+          androidSdkVersion: 30,
+          hl: 'en',
+          gl: 'US',
+        },
+      },
+    }),
+    signal: AbortSignal.timeout(3500),
+  })
+    .then(async (r) => (r.ok ? ((await r.json()) as Record<string, any>) : null))
+    .catch(() => null);
+
+  const watchPromise = fetch(`${canonicalUrl}&hl=en`, {
+    method: 'GET',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      'Accept-Language': 'en-US,en;q=0.9',
+      Cookie: 'SOCS=CAI; CONSENT=YES+cb.20210328-17-p0.en+FX+667',
+    },
+    signal: AbortSignal.timeout(4500),
+  })
+    .then(async (r) => (r.ok ? extractPlayerResponseFromWatchHtml(await r.text()) : null))
+    .catch(() => null);
+
+  const durationPromise = (async () => {
+    const cached = durationCache.get(videoId);
+    if (cached && cached.expiresAt > Date.now() && cached.payload.durationSeconds) {
+      return cached.payload.durationSeconds;
+    }
+    const meta = await fetchYouTubeDurationMetadata(videoId).catch(() => ({
+      durationSeconds: null,
+      isLive: false,
+    }));
+    return meta.durationSeconds;
+  })();
+
+  const [oembed, playerJson, watchPlayer, resolvedDuration] = await Promise.all([
+    oembedPromise,
+    playerPromise,
+    watchPromise,
+    durationPromise,
+  ]);
+
+  if (resolvedDuration) {
+    durationSeconds = resolvedDuration;
+  }
+
+  for (const src of [playerJson, watchPlayer]) {
+    if (!src) continue;
+    const details = src?.videoDetails as Record<string, any> | undefined;
+    if (!title && typeof details?.title === 'string') title = details.title.trim();
+    if (!authorName && typeof details?.author === 'string') authorName = details.author.trim();
+    if (!description && typeof details?.shortDescription === 'string') {
+      description = details.shortDescription.trim().slice(0, MAX_DESCRIPTION_CHARS);
+    }
+    if (!durationSeconds && details?.lengthSeconds) {
+      const parsedSecs = Number(details.lengthSeconds);
+      if (Number.isFinite(parsedSecs) && parsedSecs > 0 && parsedSecs < 604800) {
+        durationSeconds = parsedSecs;
+      }
+    }
+    const micro = src?.microformat?.playerMicroformatRenderer as Record<string, any> | undefined;
+    if (isUnlisted === null && micro && typeof micro.isUnlisted === 'boolean') {
+      isUnlisted = micro.isUnlisted;
+    }
+    const rawTracks = src?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+    if (tracks.length === 0 && Array.isArray(rawTracks)) {
+      tracks = rawTracks;
+    }
+  }
+
+  if (oembed) {
+    if (!title && typeof oembed.title === 'string') title = oembed.title.trim();
+    if (!authorName && typeof oembed.author_name === 'string') authorName = oembed.author_name.trim();
+  }
+
+  let transcript = '';
+  let captionLang: string | null = null;
+  const bestTrack = pickBestCaptionTrack(tracks);
+  if (bestTrack) {
+    transcript = await fetchCaptionText(bestTrack);
+    if (transcript) {
+      captionLang = bestTrack.languageCode || 'auto';
+    }
+  }
+
+  return { title, authorName, description, durationSeconds, isUnlisted, transcript, captionLang };
+}
+
+const PART_ANALYSIS_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    keyPoints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '3 to 5 concise, high-signal takeaways of what is taught in this part.',
+    },
+    focusPoints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '2 to 4 points on what the student should focus on more when revising.',
+    },
+    specialPoints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '2 to 4 exact formulas, exam traps, definitions, or key conditions.',
+    },
+  },
+  required: ['keyPoints', 'focusPoints', 'specialPoints'],
+};
+
+const LESSON_SYNTHESIS_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    overview: {
+      type: Type.STRING,
+      description: '1 to 2 crisp sentences summarizing the entire lesson for quick spaced-repetition recall.',
+    },
+    specialPoints: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '3 to 5 top cross-part exam points, must-remember formulas, or common pitfalls.',
+    },
+  },
+  required: ['overview', 'specialPoints'],
+};
+
+type StudySheetLanguage = 'si' | 'en';
+
+function parseStudySheetLanguage(raw: unknown): StudySheetLanguage {
+  return raw === 'en' ? 'en' : 'si';
+}
+
+function sanitizeBullets(raw: unknown, maxItems: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  const cleaned: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const text = item.replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(text.slice(0, 360));
+    if (cleaned.length >= maxItems) break;
+  }
+  return cleaned;
+}
+
+function hasMeaningfulNotesContext(part: AnalyzePartInput): boolean {
+  const userCtx = (part.userContext || '').trim();
+  const title = (part.title || '').trim();
+  return userCtx.length >= 10 || title.length >= 6;
+}
+
+async function analyzeSinglePart(
+  ai: GoogleGenAI,
+  subjectName: string,
+  lessonName: string,
+  part: AnalyzePartInput,
+  language: StudySheetLanguage = 'si'
+): Promise<AnalyzedPartOutput> {
+  const nowIso = new Date().toISOString();
+  const basePrompt = [
+    `Subject: ${subjectName || 'Study Subject'}`,
+    `Lesson: ${lessonName}`,
+    `Part: ${part.name}`,
+    part.title?.trim() ? `Part Subtitle: ${part.title.trim()}` : '',
+    part.userContext?.trim() ? `Student Notes / Pasted Context:\n${part.userContext.trim().slice(0, 8000)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const systemInstruction =
+    language === 'si'
+      ? 'You are a Sri Lankan A/L revision coach building crisp, high-retention spaced-repetition notes in Sinhala (සිංහල) so a student can revise WITHOUT re-watching long lecture videos. ' +
+        'Write ALL output fields (keyPoints, focusPoints, specialPoints) in clear, natural academic Sinhala (සිංහල). ' +
+        'Keep universal scientific formulas, chemical symbols, equations, SI units, and standard English technical terms in parentheses where helpful for A/L exams (e.g., "රසායනික සමතුලිතතාව (Chemical Equilibrium)", "mol dm⁻³"). ' +
+        'Never write filler like "මෙම වීඩියෝවෙන් පැහැදිලි කරන්නේ...". Start every bullet directly with the core concept, step, formula, or exam trap. Keep each bullet concise (under 28 words).'
+      : 'You are an A/L and STEM revision coach building crisp, high-retention spaced-repetition notes so a student can revise WITHOUT re-watching long lecture videos. ' +
+        'Write in clean English (translating or clarifying Sinhala/Tamil technical explanations accurately while keeping standard scientific terms and symbols). ' +
+        'Never write filler like "In this video the teacher explains...". Start every bullet directly with the concept, step, formula, or exam trap. Keep each bullet concise (under 24 words).';
+
+  const videoId = part.videoLink ? extractYouTubeVideoId(part.videoLink) : null;
+
+  if (videoId) {
+    const yt = await fetchYouTubeRichContext(videoId);
+    const canonicalWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    const ytMetaBlock = [
+      yt.title ? `Video Title: ${yt.title}` : '',
+      yt.authorName ? `Channel: ${yt.authorName}` : '',
+      yt.description ? `Video Description / Chapters:\n${yt.description}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    // Tier 1: Direct Gemini multimodal reading for public YouTube videos
+    if (yt.isUnlisted !== true) {
+      try {
+        const isLongLecture = typeof yt.durationSeconds === 'number' && yt.durationSeconds > 2400;
+        const isVeryLongLecture = typeof yt.durationSeconds === 'number' && yt.durationSeconds > 4500;
+        const videoPrompt = [
+          basePrompt,
+          ytMetaBlock,
+          'Watch and listen to this lesson video carefully (including equations, diagrams, slides, and spoken explanations).',
+          isVeryLongLecture
+            ? 'For this long lecture, extract the core concepts, key methods, formulas, and exam traps covered.'
+            : '',
+          'Extract:',
+          '- keyPoints: 3–5 concrete things taught in this part (include [MM:SS] timestamps when helpful).',
+          '- focusPoints: 2–4 concepts/steps the student must focus on more during revision.',
+          '- specialPoints: 2–4 exact formulas, conditions, constants, or common exam traps.',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const videoPart: Record<string, unknown> = {
+          fileData: { fileUri: canonicalWatchUrl },
+          mediaResolution: { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_LOW },
+          videoMetadata: isVeryLongLecture
+            ? { fps: 0.1, startOffset: '0s', endOffset: '2700s' }
+            : isLongLecture
+            ? { fps: 0.2 }
+            : { fps: 0.5 },
+        };
+
+        const response = await withGeminiRetry(() =>
+          ai.models.generateContent({
+            model: GEMINI_TEXT_MODEL,
+            contents: {
+              parts: [videoPart, { text: videoPrompt }],
+            },
+            config: {
+              systemInstruction,
+              responseMimeType: 'application/json',
+              responseSchema: PART_ANALYSIS_SCHEMA,
+            },
+          })
+        );
+
+        const parsed = safeParseJsonObject(response.text);
+        const aiPoints = sanitizeBullets(parsed.keyPoints, 5);
+        const aiFocusPoints = sanitizeBullets(parsed.focusPoints, 4);
+        const aiSpecialPoints = sanitizeBullets(parsed.specialPoints, 4);
+
+        if (aiPoints.length > 0 || aiFocusPoints.length > 0 || aiSpecialPoints.length > 0) {
+          return {
+            id: part.id,
+            aiPoints,
+            aiFocusPoints,
+            aiSpecialPoints,
+            aiSourceMode: 'video',
+            aiUpdatedAt: nowIso,
+          };
+        }
+      } catch (err) {
+        const classified = classifyGeminiError(err);
+        if (classified.isFatalKeyOrQuota) {
+          throw err;
+        }
+        // Gracefully fall through to Tier 2 captions / Tier 3 metadata fallback
+      }
+    }
+
+    // Tier 2: Unlisted or fileUri-restricted YouTube video -> captions + chapters + description
+    const hasRichCaptionOrDescription = yt.transcript.length >= 20 || yt.description.length >= 80;
+    if (hasRichCaptionOrDescription) {
+      const captionPrompt = [
+        basePrompt,
+        ytMetaBlock,
+        yt.transcript
+          ? `Video Transcript / Captions (${yt.captionLang || 'auto'}):\n${yt.transcript}`
+          : 'Note: Captions were unavailable; rely strictly on the video title, chapters/description, subtitle, and student notes above.',
+        'Extract only grounded, accurate revision points from the content above (never invent unmentioned topics):',
+        '- keyPoints: 3–5 concise takeaways from this part (keep [MM:SS] timestamps when present).',
+        '- focusPoints: 2–4 concepts or derivations to focus on more.',
+        '- specialPoints: 2–4 exact formulas, laws, definitions, or exam traps.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const response = await withGeminiRetry(() =>
+        ai.models.generateContent({
+          model: GEMINI_TEXT_MODEL,
+          contents: captionPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: PART_ANALYSIS_SCHEMA,
+          },
+        })
+      );
+
+      const parsed = safeParseJsonObject(response.text);
+      return {
+        id: part.id,
+        aiPoints: sanitizeBullets(parsed.keyPoints, 5),
+        aiFocusPoints: sanitizeBullets(parsed.focusPoints, 4),
+        aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 4),
+        aiSourceMode: yt.transcript.length >= 20 ? 'captions' : 'notes',
+        aiUpdatedAt: nowIso,
+      };
+    }
+
+    // Tier 3 (YouTube link without public video access, captions, or long description)
+    if (yt.title.length >= 6 || hasMeaningfulNotesContext(part)) {
+      const notesPrompt = [
+        basePrompt,
+        ytMetaBlock,
+        'Direct video playback and captions were unavailable (such as an unlisted video with captions disabled).',
+        'Strictly using ONLY the subject, lesson, video title, part subtitle, and student notes above, organize concise study focus checkpoints without inventing unstated video timestamps.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const response = await withGeminiRetry(() =>
+        ai.models.generateContent({
+          model: GEMINI_TEXT_MODEL,
+          contents: notesPrompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            responseSchema: PART_ANALYSIS_SCHEMA,
+          },
+        })
+      );
+
+      const parsed = safeParseJsonObject(response.text);
+      return {
+        id: part.id,
+        aiPoints: sanitizeBullets(parsed.keyPoints, 4),
+        aiFocusPoints: sanitizeBullets(parsed.focusPoints, 3),
+        aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 3),
+        aiSourceMode: 'notes',
+        aiUpdatedAt: nowIso,
+      };
+    }
+
+    return {
+      id: part.id,
+      aiPoints: [],
+      aiFocusPoints: [],
+      aiSpecialPoints: [],
+      aiSourceMode: 'unavailable',
+      aiUpdatedAt: nowIso,
+    };
+  }
+
+  // Non-YouTube or no video link: synthesize only if student supplied subtitle or pasted notes/transcript
+  if (hasMeaningfulNotesContext(part)) {
+    const notesPrompt = [
+      basePrompt,
+      'Organize high-yield spaced-repetition checkpoints strictly from the part topic and student notes above.',
+    ].join('\n\n');
+
+    const response = await withGeminiRetry(() =>
+      ai.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: notesPrompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          responseSchema: PART_ANALYSIS_SCHEMA,
+        },
+      })
+    );
+
+    const parsed = safeParseJsonObject(response.text);
+    return {
+      id: part.id,
+      aiPoints: sanitizeBullets(parsed.keyPoints, 5),
+      aiFocusPoints: sanitizeBullets(parsed.focusPoints, 4),
+      aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 4),
+      aiSourceMode: 'notes',
+      aiUpdatedAt: nowIso,
+    };
+  }
+
+  return {
+    id: part.id,
+    aiPoints: [],
+    aiFocusPoints: [],
+    aiSpecialPoints: [],
+    aiSourceMode: 'unavailable',
+    aiUpdatedAt: nowIso,
+  };
+}
+
+async function synthesizeLessonOverview(
+  ai: GoogleGenAI,
+  subjectName: string,
+  lessonName: string,
+  analyzedParts: Array<{ partName: string; analysis: AnalyzedPartOutput }>,
+  language: StudySheetLanguage = 'si'
+): Promise<{ overview: string; specialPoints: string[] }> {
+  const usable = analyzedParts.filter(
+    (entry) =>
+      entry.analysis.aiSourceMode !== 'unavailable' &&
+      (entry.analysis.aiPoints.length > 0 ||
+        entry.analysis.aiFocusPoints.length > 0 ||
+        entry.analysis.aiSpecialPoints.length > 0)
+  );
+
+  if (usable.length === 0) {
+    return { overview: '', specialPoints: [] };
+  }
+
+  const summaryBlock = usable
+    .map(
+      ({ partName, analysis }) =>
+        `[${partName}]\nKey: ${analysis.aiPoints.join(' | ')}\nFocus: ${analysis.aiFocusPoints.join(' | ')}\nSpecial: ${analysis.aiSpecialPoints.join(' | ')}`
+    )
+    .join('\n\n');
+
+  const prompt = [
+    `Subject: ${subjectName || 'Study Subject'}`,
+    `Lesson: ${lessonName}`,
+    language === 'si'
+      ? 'Synthesize a high-level spaced-repetition overview and top cross-part special exam points in clear academic Sinhala (සිංහල) from these analyzed parts:'
+      : 'Synthesize a high-level spaced-repetition overview and top cross-part special exam points from these analyzed parts:',
+    summaryBlock.slice(0, 12000),
+  ].join('\n\n');
+
+  const response = await withGeminiRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_TEXT_MODEL,
+      contents: prompt,
+      config: {
+        systemInstruction:
+          language === 'si'
+            ? 'Return a crisp 1-2 sentence lesson overview and 3-5 top special exam points, formulas, or common pitfalls across the parts in natural academic Sinhala (සිංහල). Keep scientific symbols and key English technical terms in parentheses where helpful. Zero fluff.'
+            : 'Return a crisp 1-2 sentence lesson overview and 3-5 top special exam points/formulas across the parts. Zero fluff.',
+        responseMimeType: 'application/json',
+        responseSchema: LESSON_SYNTHESIS_SCHEMA,
+      },
+    })
+  );
+
+  const parsed = safeParseJsonObject(response.text);
+  const overview =
+    typeof parsed.overview === 'string' ? parsed.overview.replace(/\s+/g, ' ').trim().slice(0, 600) : '';
+  const specialPoints = sanitizeBullets(parsed.specialPoints, 5);
+  return { overview, specialPoints };
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx], idx);
+    }
+  };
+
+  const count = Math.max(1, Math.min(concurrency, items.length));
+  await Promise.all(Array.from({ length: count }, () => runWorker()));
+  return results;
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
+  app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/video-duration', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -431,13 +1280,242 @@ async function startServer() {
     res.json(payload);
   });
 
+  const sanitizeRawPart = (rawPart: unknown): AnalyzePartInput | null => {
+    if (!rawPart || typeof rawPart !== 'object') return null;
+    const p = rawPart as Record<string, unknown>;
+    const id = typeof p.id === 'string' ? p.id.trim().slice(0, 64) : '';
+    const name = typeof p.name === 'string' ? p.name.trim().slice(0, 160) : '';
+    if (!id || !name) return null;
+    const title = typeof p.title === 'string' ? p.title.trim().slice(0, 300) : undefined;
+    const rawLink = typeof p.videoLink === 'string' ? p.videoLink.trim().slice(0, 2048) : undefined;
+    let videoLink: string | undefined;
+    if (rawLink) {
+      try {
+        const parsedUrl = new URL(rawLink);
+        if (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:') {
+          videoLink = rawLink;
+        }
+      } catch {
+        // Ignore malformed link
+      }
+    }
+    const userContext =
+      typeof p.userContext === 'string' ? p.userContext.trim().slice(0, 8000) : undefined;
+    return { id, name, title, videoLink, userContext };
+  };
+
+  app.post('/api/revisit/analyze-part', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      subjectName?: unknown;
+      lessonName?: unknown;
+      part?: unknown;
+      language?: unknown;
+    };
+
+    const subjectName = typeof body.subjectName === 'string' ? body.subjectName.trim().slice(0, 120) : '';
+    const lessonName = typeof body.lessonName === 'string' ? body.lessonName.trim().slice(0, 180) : '';
+    const language = parseStudySheetLanguage(body.language);
+    const sanitizedPart = sanitizeRawPart(body.part);
+
+    if (!lessonName || !sanitizedPart) {
+      res.status(400).json({ error: 'Lesson name and valid part details are required.' });
+      return;
+    }
+
+    try {
+      const analysis = await analyzeSinglePart(ai, subjectName, lessonName, sanitizedPart, language);
+      res.json({ part: analysis });
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      res.status(classified.status).json({ error: classified.message });
+    }
+  });
+
+  app.post('/api/revisit/synthesize-lesson', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      subjectName?: unknown;
+      lessonName?: unknown;
+      parts?: unknown;
+      language?: unknown;
+    };
+
+    const subjectName = typeof body.subjectName === 'string' ? body.subjectName.trim().slice(0, 120) : '';
+    const lessonName = typeof body.lessonName === 'string' ? body.lessonName.trim().slice(0, 180) : '';
+    const language = parseStudySheetLanguage(body.language);
+
+    if (!lessonName || !Array.isArray(body.parts) || body.parts.length === 0) {
+      res.status(400).json({ error: 'Lesson name and analyzed parts are required.' });
+      return;
+    }
+
+    const entries: Array<{ partName: string; analysis: AnalyzedPartOutput }> = [];
+    for (const raw of body.parts.slice(0, MAX_PARTS_PER_REQUEST)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const item = raw as Record<string, unknown>;
+      const partName = typeof item.partName === 'string' ? item.partName.trim().slice(0, 160) : 'Part';
+      const aiSourceMode: StudySheetSourceMode =
+        item.aiSourceMode === 'video' ||
+        item.aiSourceMode === 'captions' ||
+        item.aiSourceMode === 'notes' ||
+        item.aiSourceMode === 'unavailable'
+          ? item.aiSourceMode
+          : 'notes';
+      entries.push({
+        partName,
+        analysis: {
+          id: typeof item.id === 'string' ? item.id.slice(0, 64) : '',
+          aiPoints: sanitizeBullets(item.aiPoints, 5),
+          aiFocusPoints: sanitizeBullets(item.aiFocusPoints, 4),
+          aiSpecialPoints: sanitizeBullets(item.aiSpecialPoints, 4),
+          aiSourceMode,
+          aiUpdatedAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    try {
+      const { overview, specialPoints } = await synthesizeLessonOverview(
+        ai,
+        subjectName,
+        lessonName,
+        entries,
+        language
+      );
+      res.json({
+        overview,
+        specialPoints,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      res.status(classified.status).json({ error: classified.message });
+    }
+  });
+
+  app.post('/api/revisit/analyze-lesson', async (req, res) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      subjectName?: unknown;
+      lessonName?: unknown;
+      parts?: unknown;
+      language?: unknown;
+    };
+
+    const subjectName = typeof body.subjectName === 'string' ? body.subjectName.trim().slice(0, 120) : '';
+    const lessonName = typeof body.lessonName === 'string' ? body.lessonName.trim().slice(0, 180) : '';
+    const language = parseStudySheetLanguage(body.language);
+
+    if (!lessonName || !Array.isArray(body.parts) || body.parts.length === 0) {
+      res.status(400).json({ error: 'Lesson name and at least one lesson part are required.' });
+      return;
+    }
+
+    const sanitizedParts: AnalyzePartInput[] = [];
+    for (const rawPart of body.parts.slice(0, MAX_PARTS_PER_REQUEST)) {
+      const sanitized = sanitizeRawPart(rawPart);
+      if (sanitized) sanitizedParts.push(sanitized);
+    }
+
+    if (sanitizedParts.length === 0) {
+      res.status(400).json({ error: 'No valid lesson parts were provided.' });
+      return;
+    }
+
+    try {
+      const partResults = await mapWithConcurrency(sanitizedParts, 2, async (part) => {
+        const analysis = await analyzeSinglePart(ai, subjectName, lessonName, part, language);
+        return { partName: part.name, analysis };
+      });
+
+      const { overview, specialPoints } = await synthesizeLessonOverview(
+        ai,
+        subjectName,
+        lessonName,
+        partResults,
+        language
+      );
+
+      const analyzedParts = partResults.map((r) => r.analysis);
+      const hasUnavailable = analyzedParts.some((p) => p.aiSourceMode === 'unavailable');
+      const hasAnyUsable = analyzedParts.some((p) => p.aiSourceMode !== 'unavailable');
+
+      res.json({
+        overview,
+        specialPoints,
+        generatedAt: new Date().toISOString(),
+        status: !hasAnyUsable ? 'partial' : hasUnavailable ? 'partial' : 'ready',
+        parts: analyzedParts,
+      });
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      res.status(classified.status).json({ error: classified.message });
+    }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
+      plugins: disableHmr
+        ? [
+            {
+              name: 'disable-hmr-client-ws',
+              enforce: 'post',
+              transform(code: string, id: string) {
+                if (!id.replace(/\\/g, '/').endsWith('/vite/dist/client/client.mjs')) {
+                  return null;
+                }
+                const startMarker = 'const transport = normalizeModuleRunnerTransport(';
+                const endMarker = 'let willUnload = false;';
+                const startIdx = code.indexOf(startMarker);
+                const endIdx = code.indexOf(endMarker, startIdx);
+                if (startIdx === -1 || endIdx === -1) {
+                  return null;
+                }
+                return {
+                  code:
+                    code.slice(0, startIdx) +
+                    'const transport = normalizeModuleRunnerTransport({ async connect() {}, async disconnect() {}, send() {} });\n' +
+                    code.slice(endIdx),
+                  map: null,
+                };
+              },
+            },
+          ]
+        : [],
       server: {
+        allowedHosts: true,
         middlewareMode: true,
-        hmr: { server: httpServer },
-        watch: process.env.DISABLE_HMR === 'true' ? null : {},
+        ws: disableHmr ? false : undefined,
+        hmr: disableHmr ? false : { server: httpServer },
+        watch: disableHmr ? null : {},
       },
       appType: 'spa',
     });

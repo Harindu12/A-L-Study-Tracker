@@ -1,8 +1,9 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import { CalendarDays, BarChart2, RotateCcw, BookOpen, Plus } from 'lucide-react';
+import { Home, CalendarDays, BarChart2, RotateCcw, BookOpen, Plus } from 'lucide-react';
 import { useNavigation, Tab } from '../navigation';
 import { useStore } from '../store';
 import { useSakugaFeedback } from '../sakugaFeedback';
+import { AppButton } from './ui/Controls';
 import { todayStr } from '../utils';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -13,7 +14,8 @@ interface TabItem {
 }
 
 const TABS: TabItem[] = [
-  { id: 'calendar', label: 'Today', icon: CalendarDays },
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'calendar', label: 'Schedule', icon: CalendarDays },
   { id: 'lessons', label: 'Curriculum', icon: BookOpen },
   { id: 'revisit', label: 'Revisit', icon: RotateCcw },
   { id: 'stats', label: 'Stats', icon: BarChart2 },
@@ -50,7 +52,7 @@ export const DesktopNavRail: React.FC = () => {
   const { tab, setTab } = useNavigation();
   const dueCount = useDueRevisitsCount();
   const quickAdd = useQuickAddAction();
-  const { emitTabLandingVfx, emitButtonBurstVfx, effectiveVfxEnabled } = useSakugaFeedback();
+  const { emitTabLandingVfx, effectiveVfxEnabled } = useSakugaFeedback();
 
   const navBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicator, setIndicator] = useState<{ top: number; height: number; ready: boolean }>({
@@ -84,7 +86,7 @@ export const DesktopNavRail: React.FC = () => {
   return (
     <aside
       aria-label="Primary Sidebar Navigation"
-      className="hidden md:flex flex-col justify-between w-[228px] lg:w-[248px] flex-shrink-0 bg-[#FFFDF9] border-r border-[#E4E0D8] px-4 py-6 select-none"
+      className="hidden md:flex flex-col justify-between w-[228px] lg:w-[248px] flex-shrink-0 bg-[#FFFDF9] border-r border-[#E4E0D8] px-4 py-6 select-none overflow-visible"
     >
       <div className="flex flex-col gap-6">
         {/* Clean Brand Wordmark (single text element) */}
@@ -95,17 +97,15 @@ export const DesktopNavRail: React.FC = () => {
         </div>
 
         {/* Contextual Primary CTA */}
-        <button
-          type="button"
-          onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget, { major: true });
-            quickAdd.trigger();
-          }}
-          className="sakuga-pressable w-full min-h-[42px] px-4 py-2.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap shadow-[0_1px_2px_rgba(24,23,21,0.08)]"
+        <AppButton
+          onClick={() => quickAdd.trigger()}
+          fullWidth
         >
-          <Plus size={16} strokeWidth={2.4} />
-          <span>{quickAdd.label}</span>
-        </button>
+          <span className="inline-flex items-center justify-center gap-2 whitespace-nowrap">
+            <Plus size={16} strokeWidth={2.4} />
+            <span>{quickAdd.label}</span>
+          </span>
+        </AppButton>
 
         {/* Primary Destinations with Sliding Stretch-Smear Backing */}
         <nav aria-label="Main Navigation" className="relative flex flex-col gap-1">
@@ -178,10 +178,11 @@ export const DesktopNavRail: React.FC = () => {
 export const BottomNav: React.FC = () => {
   const { tab, setTab, activeOverlay } = useNavigation();
   const dueCount = useDueRevisitsCount();
-  const { emitTabLandingVfx, effectiveVfxEnabled } = useSakugaFeedback();
+  const quickAdd = useQuickAddAction();
+  const { emitTabLandingVfx, emitButtonBurstVfx, effectiveVfxEnabled } = useSakugaFeedback();
   const [smearing, setSmearing] = useState(false);
 
-  // If an overlay sheet/modal is active, hide the docked bottom bar
+  // If an overlay sheet/modal is active, hide the floating bar and plus button
   if (activeOverlay) {
     return null;
   }
@@ -204,37 +205,34 @@ export const BottomNav: React.FC = () => {
   };
 
   return (
-    <nav
-      id="bottom-navigation-bar"
-      aria-label="Main Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#FFFDF9]/94 backdrop-blur-md border-t border-[#E4E0D8] pb-[env(safe-area-inset-bottom)]"
-    >
-      <div className="relative max-w-lg mx-auto grid grid-cols-4 h-[60px] px-2">
-        {/* Sliding Stretch-Smear Active Top Bar */}
+    <div className="md:hidden fixed left-4 right-4 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 pointer-events-none flex items-center justify-center gap-2.5">
+      <nav
+        id="bottom-navigation-bar"
+        aria-label="Main Navigation"
+        className="pointer-events-auto flex-1 max-w-[332px] h-[56px] px-1.5 rounded-full bg-[#FFFDF9]/92 backdrop-blur-xl border border-[#E4E0D8]/90 shadow-[0_10px_28px_-8px_rgba(24,23,21,0.16),0_2px_6px_rgba(24,23,21,0.06)] grid grid-cols-5 items-center relative"
+      >
+        {/* Sliding Frosted Active Capsule */}
         <div
           aria-hidden="true"
-          style={{
-            left: '8px',
-            right: '8px',
-          }}
-          className="absolute top-0 h-[2.5px] pointer-events-none"
+          style={{ left: '6px', right: '6px' }}
+          className="absolute inset-y-1.5 pointer-events-none"
         >
           <div
             style={{
-              width: '25%',
+              width: `${100 / TABS.length}%`,
               transform: `translateX(${activeIdx * 100}%)`,
               transition: effectiveVfxEnabled
                 ? 'transform 220ms cubic-bezier(0.22, 1.35, 0.36, 1)'
                 : 'transform 120ms ease',
             }}
-            className="h-full flex justify-center"
+            className="h-full flex items-center justify-center px-0.5"
           >
             <span
               style={{
-                transform: smearing && effectiveVfxEnabled ? 'scaleX(1.65)' : 'scaleX(1)',
+                transform: smearing && effectiveVfxEnabled ? 'scaleX(1.18) scaleY(0.92)' : 'scale(1)',
                 transition: 'transform 160ms cubic-bezier(0.22, 1.4, 0.36, 1)',
               }}
-              className="w-7 h-full rounded-full bg-[#181715]"
+              className="w-full h-full rounded-full bg-[#EDEAE2]"
             />
           </div>
         </div>
@@ -252,32 +250,46 @@ export const BottomNav: React.FC = () => {
               onClick={(e) => handleSelect(item.id, idx, e.currentTarget)}
               aria-label={item.label}
               aria-current={isActive ? 'page' : undefined}
-              className="sakuga-pressable relative flex flex-col items-center justify-center gap-1 min-h-[44px] min-w-[44px] cursor-pointer select-none focus:outline-none"
+              title={item.label}
+              className="sakuga-pressable relative z-10 flex flex-col items-center justify-center gap-0.5 min-h-[44px] min-w-[44px] rounded-full cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30"
             >
               <div className="relative flex items-center justify-center">
                 <Icon
                   size={20}
-                  strokeWidth={isActive ? 2.4 : 1.9}
+                  strokeWidth={isActive ? 2.3 : 1.85}
                   className={isActive ? 'text-[#181715]' : 'text-[#78716C]'}
                 />
                 {showCount && (
-                  <span className="absolute -top-1.5 -right-3 text-[10px] font-sans font-extrabold text-[#DC2626] tabular-nums leading-none">
+                  <span className="absolute -top-1.5 -right-2.5 text-[9.5px] font-sans font-extrabold text-[#DC2626] tabular-nums leading-none">
                     {dueCount > 99 ? '99+' : dueCount}
                   </span>
                 )}
               </div>
-
               <span
-                className={`text-[11px] font-sans tracking-tight leading-none whitespace-nowrap ${
-                  isActive ? 'text-[#181715] font-bold' : 'text-[#78716C] font-medium'
+                aria-hidden="true"
+                className={`h-[2px] rounded-full transition-all duration-200 ${
+                  isActive ? 'w-3.5 bg-[#181715] opacity-100' : 'w-0 bg-transparent opacity-0'
                 }`}
-              >
-                {item.label}
-              </span>
+              />
             </button>
           );
         })}
-      </div>
-    </nav>
+      </nav>
+
+      {/* Detached Dark Circular Quick-Add FAB */}
+      <button
+        id="mobile-quick-add-fab"
+        type="button"
+        onClick={(e) => {
+          emitButtonBurstVfx(e.currentTarget);
+          quickAdd.trigger();
+        }}
+        aria-label={quickAdd.label}
+        title={quickAdd.label}
+        className="pointer-events-auto w-[54px] h-[54px] rounded-full bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] active:scale-95 shadow-[0_10px_24px_-6px_rgba(24,23,21,0.34)] flex items-center justify-center flex-shrink-0 transition-transform cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EF]"
+      >
+        <Plus size={22} strokeWidth={2.3} />
+      </button>
+    </div>
   );
 };

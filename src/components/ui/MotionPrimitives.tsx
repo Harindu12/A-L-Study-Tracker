@@ -91,14 +91,18 @@ export const SmoothAccordion: React.FC<SmoothAccordionProps> = ({
     <AnimatePresence initial={false}>
       {isOpen && (
         <motion.div
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
+          initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
+          animate={{
+            height: 'auto',
+            opacity: 1,
+            transitionEnd: { overflow: 'visible' },
+          }}
+          exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
           transition={{
             height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
             opacity: { duration: 0.18, ease: 'easeOut' },
           }}
-          className={`overflow-hidden ${className}`}
+          className={className}
         >
           {children}
         </motion.div>

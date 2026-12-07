@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Subject } from '../../types';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+import { AppButton, AppInput } from '../ui/Controls';
 import { SpringModal } from '../ui/MotionPrimitives';
 import { Pencil, X, Trash2, AlertTriangle } from 'lucide-react';
 
@@ -16,7 +17,6 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
   onAdd,
 }) => {
   const [name, setName] = useState('');
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -27,10 +27,6 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim()) {
-      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-        'button[type="submit"]'
-      ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn, { major: true });
       onAdd({ name: name.trim() });
     }
   };
@@ -58,32 +54,22 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
           <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
             Subject Name
           </label>
-          <input
-            type="text"
+          <AppInput
+            label="Subject Name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9]"
+            onChange={setName}
             placeholder="e.g. Chemistry"
             autoFocus
-            required
           />
         </div>
 
-        <div className="flex gap-2 justify-end pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-          >
+        <div className="flex gap-2.5 justify-end pt-1">
+          <AppButton variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
-          >
+          </AppButton>
+          <AppButton type="submit" disabled={!name.trim()}>
             Add Subject
-          </button>
+          </AppButton>
         </div>
       </form>
     </SpringModal>
@@ -209,7 +195,6 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
   onSave,
 }) => {
   const [name, setName] = useState('');
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (subject) {
@@ -220,10 +205,6 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim() && subject) {
-      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-        'button[type="submit"]'
-      ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn, { major: true });
       onSave(subject.id, name.trim());
     }
   };
@@ -251,32 +232,22 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
           <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
             Subject Name
           </label>
-          <input
-            type="text"
+          <AppInput
+            label="Subject Name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9]"
+            onChange={setName}
             placeholder="e.g. Physics"
             autoFocus
-            required
           />
         </div>
 
-        <div className="flex gap-2 justify-end pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-          >
+        <div className="flex gap-2.5 justify-end pt-1">
+          <AppButton variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
-          >
+          </AppButton>
+          <AppButton type="submit" disabled={!name.trim()}>
             Save Changes
-          </button>
+          </AppButton>
         </div>
       </form>
     </SpringModal>
@@ -324,25 +295,20 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
             </div>
           </div>
 
-          <div className="flex gap-2 justify-end pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-            >
+          <div className="flex gap-2.5 justify-end pt-1">
+            <AppButton variant="secondary" onClick={onClose}>
               Cancel
-            </button>
-            <button
-              type="button"
+            </AppButton>
+            <AppButton
+              variant="danger"
               onClick={() => {
                 playUiSound('delete');
                 triggerHaptic('warning');
                 onConfirm(activeSubject.id);
               }}
-              className="sakuga-pressable min-h-[40px] bg-[#DC2626] hover:bg-red-700 text-white font-sans font-bold text-xs py-2 px-5 rounded-xl transition-colors cursor-pointer"
             >
               Delete Subject
-            </button>
+            </AppButton>
           </div>
         </>
       )}

@@ -4,7 +4,7 @@ import { useStore } from '../../store';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import { useNavigation } from '../../navigation';
 import { useSakugaFeedback } from '../../sakugaFeedback';
-import { SakugaProgressBar } from '../ui/SakugaControls';
+import { AppButton, AppInput, AppProgressBar } from '../ui/Controls';
 import { SpringModal, RollingNumber, RollingRatio } from '../ui/MotionPrimitives';
 import { LessonCardItem } from './LessonCardItem';
 import { calculateSubjectMetrics } from '../../utils/subjectMetrics';
@@ -22,7 +22,6 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   onAdd,
 }) => {
   const [name, setName] = useState('');
-  const { emitButtonBurstVfx } = useSakugaFeedback();
 
   useEffect(() => {
     if (isOpen) {
@@ -33,10 +32,6 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (name.trim()) {
-      const submitBtn = (e.currentTarget as HTMLFormElement).querySelector(
-        'button[type="submit"]'
-      ) as HTMLElement | null;
-      emitButtonBurstVfx(submitBtn, { major: true });
       onAdd(name.trim());
     }
   };
@@ -64,32 +59,22 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
           <label className="block text-xs font-sans font-semibold text-[#57534E] mb-1.5">
             Lesson Name
           </label>
-          <input
-            type="text"
+          <AppInput
+            label="Lesson Name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
-            className="w-full font-sans text-sm px-3.5 py-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9]"
+            onChange={setName}
             placeholder="e.g. Chemical Bonding"
             autoFocus
-            required
           />
         </div>
 
-        <div className="flex gap-2 justify-end pt-1">
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-xl cursor-pointer"
-          >
+        <div className="flex gap-2.5 justify-end pt-1">
+          <AppButton variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="sakuga-pressable min-h-[40px] px-5 py-2 text-xs font-bold bg-[#181715] text-[#FFFDF9] rounded-xl disabled:opacity-40 hover:bg-[#2E2C28] cursor-pointer"
-          >
+          </AppButton>
+          <AppButton type="submit" disabled={!name.trim()}>
             Add Lesson
-          </button>
+          </AppButton>
         </div>
       </form>
     </SpringModal>
@@ -104,7 +89,7 @@ interface SubjectLessonListProps {
 export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, onBack }) => {
   const { subjects, lessons, addLesson } = useStore();
   const { activeOverlay, openOverlay, closeOverlay } = useNavigation();
-  const { emitButtonBurstVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
+  const { playUiSound, triggerHaptic, showToast } = useSakugaFeedback();
 
   const [expandedLessonIds, setExpandedLessonIds] = useState<Record<string, boolean>>({});
 
@@ -125,6 +110,7 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
       subjectId: subject.id,
       name: name.trim(),
     });
+    showToast('Lesson added');
   };
 
   return (
@@ -156,54 +142,52 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={(e) => {
-            emitButtonBurstVfx(e.currentTarget, { major: true });
-            openOverlay('curriculum-add-lesson');
-          }}
-          className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+        <AppButton
+          onClick={() => openOverlay('curriculum-add-lesson')}
+          className="flex-shrink-0"
         >
-          <Plus size={15} strokeWidth={2.4} />
-          <span>Add Lesson</span>
-        </button>
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <Plus size={15} strokeWidth={2.4} />
+            <span>Add Lesson</span>
+          </span>
+        </AppButton>
       </div>
 
-      {/* Subject Progress Summary Card */}
-      <div className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-          <span className="text-xs font-sans font-semibold text-[#78716C] tabular-nums">
-            {metrics.totalLessons} {metrics.totalLessons === 1 ? 'lesson' : 'lessons'} ·{' '}
-            {metrics.totalPartsAdded} {metrics.totalPartsAdded === 1 ? 'part' : 'parts'}
-          </span>
-          <div className="text-xs sm:text-sm font-sans text-[#78716C] tabular-nums">
-            <strong className="font-bold text-[#181715]">
-              <RollingRatio
-                numerator={metrics.watchedPartsCount}
-                denominator={metrics.totalPartsAdded}
-              />
-            </strong>{' '}
-            watched
+      {/* Flat Warm-Paper Subject Progress Summary Card */}
+      <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+        <div className="flex flex-col gap-3.5">
+          <div className="flex items-end justify-between gap-4">
+            <div className="min-w-0">
+              <span className="text-xs font-sans font-medium text-[#78716C] tabular-nums">
+                {metrics.totalLessons} {metrics.totalLessons === 1 ? 'lesson' : 'lessons'} ·{' '}
+                {metrics.totalPartsAdded} {metrics.totalPartsAdded === 1 ? 'part' : 'parts'}
+              </span>
+              <div className="mt-1.5 flex items-baseline gap-1.5 tabular-nums">
+                <span className="font-sans text-2xl sm:text-3xl font-extrabold text-[#181715] tracking-tight leading-none">
+                  <RollingRatio
+                    numerator={metrics.watchedPartsCount}
+                    denominator={metrics.totalPartsAdded}
+                  />
+                </span>
+                <span className="text-xs sm:text-sm font-sans font-medium text-[#78716C] leading-none">
+                  watched
+                </span>
+              </div>
+            </div>
+
+            <div className="text-right flex-shrink-0 tabular-nums">
+              <div className="text-lg sm:text-xl font-sans font-extrabold text-[#181715] leading-none">
+                <RollingNumber value={metrics.percentage} suffix="%" />
+              </div>
+              <div className="text-[11.5px] font-sans text-[#78716C] mt-1">
+                {metrics.totalPartsAdded === 0
+                  ? 'No parts yet'
+                  : `${metrics.partsRemaining} left`}
+              </div>
+            </div>
           </div>
-        </div>
 
-        <SakugaProgressBar
-          percentage={metrics.percentage}
-          color={accentColor}
-          heightClass="h-2"
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2.5 border-t border-[#EFECE6] text-xs font-sans text-[#78716C] tabular-nums">
-          <span>
-            {metrics.totalPartsAdded === 0
-              ? 'No parts added yet across lessons'
-              : `${metrics.partsRemaining} ${
-                  metrics.partsRemaining === 1 ? 'part' : 'parts'
-                } remaining`}
-          </span>
-          <span className="font-bold text-[#181715] whitespace-nowrap">
-            <RollingNumber value={metrics.percentage} suffix="% complete" />
-          </span>
+          <AppProgressBar percentage={metrics.percentage} color={accentColor} />
         </div>
       </div>
 

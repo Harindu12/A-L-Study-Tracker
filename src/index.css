@@ -89,153 +89,17 @@
   display: none;
 }
 
-/* Custom Minimalist Checkbox - Circle with Solid Green Check when done */
-input[type="checkbox"] {
-  appearance: none;
-  background-color: #FFFFFF;
-  margin: 0;
-  font: inherit;
-  width: 1.2em;
-  height: 1.2em;
-  border: 1.5px solid #D6D1C7;
-  border-radius: 9999px;
-  display: grid;
-  place-content: center;
-  cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s;
-  flex-shrink: 0;
-}
-
-input[type="checkbox"]:hover {
-  border-color: #181715;
-}
-
-input[type="checkbox"]::before {
-  content: "";
-  width: 0.62em;
-  height: 0.62em;
-  transform: scale(0);
-  transition: 100ms transform ease-in-out;
-  box-shadow: inset 1em 1em #FFFFFF;
-  background-color: #FFFFFF;
-  transform-origin: center;
-  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
-}
-
-input[type="checkbox"]:checked {
-  background-color: #16A34A;
-  border-color: #16A34A;
-}
-
-input[type="checkbox"]:checked::before {
-  transform: scale(1);
-}
-
-/* Sakuga VFX Completion & Tactile Micro-Interactions */
-@keyframes sakuga-spring-pop {
-  0% {
-    transform: scale(0.7);
-  }
-  42% {
-    transform: scale(1.34);
-  }
-  72% {
-    transform: scale(0.92);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
-@keyframes sakuga-toast-smear {
-  0% {
-    transform: translateY(-14px) scaleX(1.12) scaleY(0.86);
-    opacity: 0;
-  }
-  58% {
-    transform: translateY(2px) scaleX(0.97) scaleY(1.03);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(0) scaleX(1) scaleY(1);
-    opacity: 1;
-  }
-}
-
-@keyframes sakuga-knob-smear {
-  0% {
-    transform: scaleX(1.36) scaleY(0.84);
-  }
-  55% {
-    transform: scaleX(0.92) scaleY(1.08);
-  }
-  100% {
-    transform: scaleX(1) scaleY(1);
-  }
-}
-
-@keyframes sakuga-track-wash {
-  0% {
-    transform: translateX(-100%);
-    opacity: 0.45;
-  }
-  100% {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-
-@keyframes sakuga-progress-rumble {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  25% {
-    transform: translateY(-0.8px);
-  }
-  75% {
-    transform: translateY(0.8px);
-  }
-}
-
 .sakuga-pressable {
-  transition: transform 150ms cubic-bezier(0.22, 1.4, 0.36, 1), background-color 150ms ease,
+  transition: transform 120ms cubic-bezier(0.22, 1.4, 0.36, 1), background-color 150ms ease,
     border-color 150ms ease, color 150ms ease, opacity 150ms ease;
 }
 
-:root[data-sakuga-vfx='on'] .sakuga-pressable:not(:disabled):active {
-  transform: scaleX(1.04) scaleY(0.91);
-}
-
-:root[data-sakuga-vfx='on'] .sakuga-spring-pop {
-  animation: sakuga-spring-pop 340ms cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
-}
-
-:root[data-sakuga-vfx='on'] .sakuga-banner {
-  animation: sakuga-toast-smear 280ms cubic-bezier(0.22, 1.35, 0.36, 1) forwards;
-}
-
-:root[data-sakuga-vfx='on'] .sakuga-knob-smear {
-  animation: sakuga-knob-smear 240ms cubic-bezier(0.22, 1.4, 0.36, 1) forwards;
-}
-
-:root[data-sakuga-vfx='on'] .sakuga-track-wash {
-  animation: sakuga-track-wash 320ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-:root[data-sakuga-vfx='on'] .sakuga-progress-rumble {
-  animation: sakuga-progress-rumble 110ms linear 3;
+.sakuga-pressable:not(:disabled):active {
+  transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .sakuga-pressable:not(:disabled):active {
     transform: none !important;
-  }
-  .sakuga-spring-pop,
-  .sakuga-banner,
-  .sakuga-knob-smear,
-  .sakuga-track-wash,
-  .sakuga-progress-rumble {
-    animation-duration: 1ms !important;
   }
 }

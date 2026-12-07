@@ -1,8 +1,7 @@
 import React from 'react';
 import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
-import { StatTile } from '../ui/StatTile';
-import { SakugaProgressBar } from '../ui/SakugaControls';
+import { AppProgressBar } from '../ui/Controls';
 import { RollingNumber, RollingRatio } from '../ui/MotionPrimitives';
 import { useSakugaFeedback } from '../../sakugaFeedback';
 import { ExamDateModal } from './ExamDateModal';
@@ -19,16 +18,28 @@ import {
   calculateDaysRemaining,
 } from '../../utils/subjectMetrics';
 import { getSubjectColorById } from '../../utils/colors';
+import { CrispPhotoBackdrop } from '../ui/CrispPhotoBackdrop';
+import curriculumDawnRidge from '../../assets/images/curriculum_dawn_ridge_1796532524412.jpg';
 import {
+  Atom,
   BookOpen,
-  Layers,
+  Calculator,
   Calendar,
-  Clock,
-  Pencil,
   Check,
-  Video,
+  FlaskConical,
   MoreHorizontal,
+  Pencil,
 } from 'lucide-react';
+
+function renderSubjectIcon(name: string, size = 16) {
+  const lower = name.toLowerCase();
+  if (lower.includes('chem')) return <FlaskConical size={size} strokeWidth={2.1} />;
+  if (lower.includes('phys')) return <Atom size={size} strokeWidth={2.1} />;
+  if (lower.includes('math') || lower.includes('comb')) {
+    return <Calculator size={size} strokeWidth={2.1} />;
+  }
+  return <BookOpen size={size} strokeWidth={2.1} />;
+}
 
 interface SubjectCardProps {
   subj: Subject;
@@ -152,78 +163,76 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
         }
       }}
       title={`Tap to view ${subj.name} lessons`}
-      className="sakuga-pressable w-full bg-[#FFFDF9] hover:bg-[#FAF7F0] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)] transition-colors cursor-pointer group flex items-start gap-3.5 text-left select-none"
+      className="w-full px-4 sm:px-5 py-3.5 sm:py-4 hover:bg-[#FAF8F4] transition-colors cursor-pointer group flex flex-col gap-2.5 text-left select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#181715]"
     >
-      {/* Clean Subject Monogram Tile */}
-      <div
-        className="w-11 h-11 rounded-xl flex-shrink-0 flex flex-col items-center justify-center border"
-        style={{
-          backgroundColor: `${accentColor}1A`,
-          borderColor: `${accentColor}38`,
-          color: accentColor,
-        }}
-      >
-        <BookOpen size={17} strokeWidth={2.1} />
-        <span className="text-[9px] font-sans font-bold uppercase tracking-wider mt-0.5 leading-none">
-          {subj.name.trim().slice(0, 3)}
-        </span>
-      </div>
+      {/* Top Row: Subject Icon + Name/Meta on left, Tabular Ratio + Options on right */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div
+            className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border"
+            style={{
+              backgroundColor: `${accentColor}14`,
+              borderColor: `${accentColor}2A`,
+              color: accentColor,
+            }}
+          >
+            {renderSubjectIcon(subj.name, 16)}
+          </div>
 
-      {/* Card Content */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h3 className="font-sans font-bold text-base text-[#181715] truncate m-0 leading-snug">
-              {subj.name}
-            </h3>
-            <p className="text-xs font-sans text-[#78716C] font-medium mt-0.5 m-0 tabular-nums">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h3 className="font-sans font-bold text-sm sm:text-[15px] text-[#181715] truncate m-0 leading-snug">
+                {subj.name}
+              </h3>
+              {isClean && (
+                <span
+                  title="All caught up"
+                  className="w-4 h-4 rounded-full bg-[#16A34A] text-[#FFFDF9] inline-flex items-center justify-center flex-shrink-0"
+                >
+                  <Check size={10} strokeWidth={3} />
+                </span>
+              )}
+            </div>
+            <p className="text-xs font-sans text-[#78716C] mt-0.5 m-0 tabular-nums truncate">
               {metrics.totalPartsAdded} {metrics.totalPartsAdded === 1 ? 'part' : 'parts'} ·{' '}
               {metrics.totalLessons} {metrics.totalLessons === 1 ? 'lesson' : 'lessons'}
             </p>
           </div>
-
-          <div className="flex items-center gap-1 flex-shrink-0 -mr-1.5 -mt-1">
-            {isClean && (
-              <span
-                title="All caught up"
-                className="w-6 h-6 rounded-full bg-[#16A34A]/14 text-[#16A34A] flex items-center justify-center"
-              >
-                <Check size={13} strokeWidth={2.75} />
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onLongPressSubject(subj);
-              }}
-              aria-label={`Options for ${subj.name}`}
-              title="Edit or delete subject"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
-            >
-              <MoreHorizontal size={16} />
-            </button>
-          </div>
         </div>
 
-        {/* Subject-Colored Progress Bar & Tabular Ratio */}
-        <div className="mt-3.5">
-          <div className="flex justify-between items-baseline mb-1.5 text-xs font-sans tabular-nums">
-            <span className="text-[#78716C] font-medium">
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          <div className="text-right tabular-nums">
+            <div className="font-sans text-sm font-extrabold text-[#181715] leading-none">
+              <RollingNumber value={metrics.percentage} suffix="%" />
+            </div>
+            <div className="text-[11px] font-sans text-[#78716C] mt-1 leading-none">
               <RollingRatio
                 numerator={metrics.watchedPartsCount}
                 denominator={metrics.totalPartsAdded}
-              />{' '}
-              watched
-            </span>
-            <span className="font-bold text-[#181715]">
-              <RollingNumber value={metrics.percentage} suffix="%" />
-            </span>
+              />
+            </div>
           </div>
 
-          <SakugaProgressBar percentage={metrics.percentage} color={accentColor} />
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onLongPressSubject(subj);
+            }}
+            aria-label={`Options for ${subj.name}`}
+            title="Edit or delete subject"
+            className="w-9 h-9 -mr-2 rounded-xl text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <MoreHorizontal size={16} />
+          </button>
         </div>
       </div>
+
+      {/* Slim Progress Track */}
+      <AppProgressBar
+        percentage={metrics.percentage}
+        color={isClean ? '#16A34A' : accentColor}
+      />
     </div>
   );
 };
@@ -246,6 +255,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
   } = useStore();
 
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
+  const { showToast } = useSakugaFeedback();
 
   const isAddModalOpen = activeOverlay === 'curriculum-add-subject';
   const isExamModalOpen = activeOverlay === 'curriculum-exam-date';
@@ -267,71 +277,90 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
     else daysRemainingText = 'Passed';
   }
 
+  const overallPercent =
+    overallMetrics.totalPartsAdded > 0
+      ? Math.round((overallMetrics.totalWatchedVideos / overallMetrics.totalPartsAdded) * 100)
+      : 0;
+  const weeksLeft =
+    examDate && calculateDaysRemaining(examDate) > 0
+      ? Math.max(1, Math.ceil(calculateDaysRemaining(examDate) / 7))
+      : null;
+
   return (
-    <div className="flex flex-col gap-6">
-      {/* KPI Summary Grid */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatTile
-          icon={Video}
-          value={`${overallMetrics.totalWatchedVideos} / ${overallMetrics.totalPartsAdded}`}
-          label="Videos completed"
+    <div className="flex flex-col gap-5 sm:gap-6">
+      {/* Compact Crisp Dark Photo Summary Card (tappable to edit exam date) */}
+      <button
+        type="button"
+        onClick={() => openOverlay('curriculum-exam-date')}
+        title="Tap to set or edit target exam date"
+        className="group relative w-full text-left rounded-[22px] overflow-hidden bg-[#1D201B] text-[#FFFDF9] p-4 sm:p-5 shadow-[0_12px_28px_-14px_rgba(24,23,21,0.38)] cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
+      >
+        <CrispPhotoBackdrop
+          src={curriculumDawnRidge}
+          objectPosition="center 56%"
+          hoverZoom
         />
 
-        <StatTile
-          icon={Layers}
-          value={subjects.length}
-          label="Subjects tracked"
-        />
+        <div className="relative z-10 flex flex-col gap-3.5">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-sans font-medium text-[#FFFDF9]/80">
+                <Calendar size={12.5} strokeWidth={2.1} aria-hidden="true" />
+                <span>Exam countdown</span>
+                {weeksLeft !== null && (
+                  <>
+                    <span aria-hidden="true" className="opacity-60">
+                      ·
+                    </span>
+                    <span className="tabular-nums">{weeksLeft}w left</span>
+                  </>
+                )}
+              </div>
 
-        <div
-          onClick={() => openOverlay('curriculum-exam-date')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openOverlay('curriculum-exam-date');
-            }
-          }}
-          className="sakuga-pressable bg-[#FFFDF9] border border-[#E4E0D8] hover:border-[#CBC5B9] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between shadow-[0_1px_2px_rgba(24,23,21,0.03)] cursor-pointer transition-colors group"
-        >
-          <div className="flex justify-between items-center text-[#78716C] mb-2.5">
-            <Calendar size={17} strokeWidth={2} />
-            <Pencil
-              size={13}
-              className="opacity-60 group-hover:opacity-100 transition-opacity text-[#78716C]"
-            />
-          </div>
-          <div>
-            {examDate ? (
-              <div className="text-2xl sm:text-[1.65rem] font-extrabold font-sans text-[#181715] tracking-tight leading-none tabular-nums">
-                {daysRemainingText}
-              </div>
-            ) : (
-              <div className="text-sm font-bold font-sans text-[#181715] underline underline-offset-2 leading-tight py-1">
-                Set exam date
-              </div>
-            )}
-            <div className="text-xs text-[#78716C] font-sans font-medium mt-1.5 leading-snug">
-              Days remaining
+              {examDate ? (
+                <div className="mt-1 font-sans text-2xl sm:text-[2rem] font-extrabold tracking-tight leading-none text-[#FFFDF9] tabular-nums">
+                  {daysRemainingText}
+                </div>
+              ) : (
+                <div className="mt-1.5 font-sans text-lg sm:text-xl font-bold tracking-tight leading-tight text-[#FFFDF9] underline decoration-[#FFFDF9]/50 underline-offset-4">
+                  Set exam date
+                </div>
+              )}
+
+              <p className="mt-1.5 text-xs font-sans text-[#FFFDF9]/80 m-0 tabular-nums truncate">
+                {overallMetrics.totalWatchedVideos}/{overallMetrics.totalPartsAdded} videos ·{' '}
+                {subjects.length} {subjects.length === 1 ? 'subject' : 'subjects'} ·{' '}
+                {overallMetrics.videosRemaining} left
+              </p>
+            </div>
+
+            <div className="flex flex-col items-end justify-between gap-2 flex-shrink-0">
+              <span className="inline-flex items-center gap-1 text-[11.5px] font-sans font-medium text-[#FFFDF9]/82 group-hover:text-[#FFFDF9] transition-colors">
+                <span>{examDate ? 'Edit date' : 'Set date'}</span>
+                <Pencil size={11} strokeWidth={2.1} aria-hidden="true" />
+              </span>
+              <span className="text-xl sm:text-2xl font-sans font-extrabold text-[#FFFDF9] tabular-nums leading-none mt-1">
+                <RollingNumber value={overallPercent} suffix="%" />
+              </span>
             </div>
           </div>
+
+          <div className="w-full h-[4px] rounded-full bg-[#FFFDF9]/25 overflow-hidden">
+            <div
+              className="h-full rounded-full bg-[#FFFDF9] transition-[width] duration-500 ease-out"
+              style={{ width: `${overallPercent}%` }}
+            />
+          </div>
         </div>
+      </button>
 
-        <StatTile
-          icon={Clock}
-          value={overallMetrics.videosRemaining}
-          label="Videos remaining"
-        />
-      </div>
-
-      {/* Subjects Progress Grid */}
-      <section className="flex flex-col gap-3">
+      {/* Unified Sleek Flat Subject Rows */}
+      <section className="flex flex-col gap-2.5">
         <div className="flex justify-between items-center px-0.5">
-          <h2 className="font-sans text-sm sm:text-base font-bold text-[#181715] m-0">
+          <h2 className="font-sans text-[15px] sm:text-base font-bold text-[#181715] m-0 tracking-tight">
             Subjects
           </h2>
-          <span className="text-xs font-sans text-[#78716C]">Tap a subject to view lessons</span>
+          <span className="text-xs font-sans text-[#78716C]">Tap to view lessons</span>
         </div>
 
         {subjects.length === 0 ? (
@@ -340,7 +369,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
             tracking your curriculum.
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)] overflow-hidden">
             {subjects.map((subj) => (
               <SubjectCard
                 key={subj.id}
@@ -360,6 +389,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
         onClose={closeOverlay}
         onAdd={(data) => {
           addSubject(data);
+          showToast('Subject added');
           closeOverlay();
         }}
       />
@@ -378,6 +408,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
         onClose={closeOverlay}
         onSave={(date) => {
           setExamDate(date);
+          showToast('Exam date saved');
           closeOverlay();
         }}
       />
@@ -388,6 +419,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
         onClose={closeOverlay}
         onSave={(subjId, newName) => {
           updateSubject(subjId, { name: newName });
+          showToast('Subject saved');
           closeOverlay();
         }}
       />
@@ -398,6 +430,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
         onClose={closeOverlay}
         onConfirm={(subjId) => {
           deleteSubject(subjId);
+          showToast('Subject deleted');
           closeOverlay();
         }}
       />

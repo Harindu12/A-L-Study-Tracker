@@ -1,5 +1,14 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { Subject, Lesson, LessonPart, Revisit, DailyEntry } from './types';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
+import {
+  Subject,
+  Lesson,
+  LessonPart,
+  LessonStudySheet,
+  StudySheetLanguage,
+  StudySheetSourceMode,
+  Revisit,
+  DailyEntry,
+} from './types';
 import { addDays, todayStr } from './utils';
 
 interface AppState {
@@ -8,6 +17,15 @@ interface AppState {
   revisits: Revisit[];
   dailyEntries: Record<string, DailyEntry>;
   examDate?: string;
+  revisitLanguage?: StudySheetLanguage;
+}
+
+export interface StudySheetAnalysisStatus {
+  state: 'idle' | 'analyzing' | 'error';
+  error?: string;
+  completedParts?: number;
+  totalParts?: number;
+  currentPartName?: string;
 }
 
 export interface BackupImportResult {
@@ -33,7 +51,23 @@ interface AppContextType extends AppState {
   saveDailyEntry: (date: string, entry: DailyEntry) => void;
   updateDailyEntry: (date: string, entry: DailyEntry) => void;
   setExamDate: (date: string) => void;
+  revisitLanguage: StudySheetLanguage;
+  setRevisitLanguage: (lang: StudySheetLanguage) => void;
   importState: (rawPayload: unknown) => BackupImportResult;
+  studySheetStatus: Record<string, StudySheetAnalysisStatus>;
+  analyzeLessonForRevisit: (
+    lessonId: string,
+    options?: {
+      forceRefresh?: boolean;
+      resumeUnanalyzed?: boolean;
+      onlyPartId?: string;
+      overridePartContext?: { partId: string; userContext: string };
+      language?: StudySheetLanguage;
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  togglePartFocusFlag: (lessonId: string, partId: string) => boolean;
+  updatePartNote: (lessonId: string, partId: string, userNote: string) => void;
+  updateLessonNotes: (lessonId: string, lessonNotes: string) => void;
 }
 
 const STORAGE_KEY = 'al_study_tracker_data';
@@ -45,7 +79,65 @@ const defaultState: AppState = {
   revisits: [],
   dailyEntries: {},
   examDate: undefined,
+  revisitLanguage: 'si',
 };
+
+const VALID_SOURCE_MODES = new Set<StudySheetSourceMode>(['video', 'captions', 'notes', 'unavailable']);
+
+function sanitizeStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const cleaned = raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function sanitizeStudySheet(raw: unknown): LessonStudySheet | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const s = raw as Record<string, unknown>;
+  const status = s.status === 'ready' || s.status === 'partial' || s.status === 'error' ? s.status : 'ready';
+  const language: StudySheetLanguage | undefined =
+    s.language === 'si' || s.language === 'en' ? s.language : undefined;
+  const overview = typeof s.overview === 'string' ? s.overview.trim() : '';
+  const specialPoints = sanitizeStringList(s.specialPoints) || [];
+  const generatedAt = typeof s.generatedAt === 'string' && s.generatedAt ? s.generatedAt : new Date().toISOString();
+  const errorMessage = typeof s.errorMessage === 'string' && s.errorMessage.trim() ? s.errorMessage.trim() : undefined;
+  const partsSignature =
+    typeof s.partsSignature === 'string' && s.partsSignature.trim() ? s.partsSignature.trim() : undefined;
+
+  if (!overview && specialPoints.length === 0 && !errorMessage && !partsSignature) {
+    return undefined;
+  }
+
+  return {
+    overview,
+    specialPoints,
+    generatedAt,
+    status,
+    ...(language ? { language } : {}),
+    ...(errorMessage ? { errorMessage } : {}),
+    ...(partsSignature ? { partsSignature } : {}),
+  };
+}
+
+export function computeLessonPartsSignature(
+  lesson: Pick<Lesson, 'name' | 'parts'>,
+  language: StudySheetLanguage = 'si'
+): string {
+  const parts = Array.isArray(lesson.parts) ? lesson.parts : [];
+  return `${language}::${lesson.name.trim()}::${parts
+    .map((p) =>
+      [
+        p.id,
+        (p.name || '').trim(),
+        (p.title || '').trim(),
+        (p.videoLink || '').trim(),
+        (p.userContext || '').trim(),
+      ].join('|')
+    )
+    .join(';')}`;
+}
 
 const cleanState = (raw: any): AppState => {
   if (!raw || typeof raw !== 'object') return defaultState;
@@ -103,22 +195,41 @@ const cleanState = (raw: any): AppState => {
 
     if (hasExistingParts) {
       const legacyAllPastPaper = l.parts.length > 0 && l.parts.every((p: any) => !!p.pastPaper);
+      const studySheet = sanitizeStudySheet(l.studySheet);
       return {
         ...l,
         pastPaperDone: typeof l.pastPaperDone === 'boolean' ? l.pastPaperDone : legacyAllPastPaper,
-        parts: l.parts.map((p: any) => ({
-          id: typeof p.id === 'string' ? p.id : Math.random().toString(36).slice(2, 10),
-          name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Part',
-          ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title } : {}),
-          ...(typeof p.videoLink === 'string' && p.videoLink.trim() ? { videoLink: p.videoLink } : {}),
-          ...(typeof p.videoDurationMinutes === 'number' &&
-          Number.isFinite(p.videoDurationMinutes) &&
-          p.videoDurationMinutes > 0
-            ? { videoDurationMinutes: Math.round(p.videoDurationMinutes) }
-            : {}),
-          watched: !!p.watched,
-          pastPaper: !!p.pastPaper,
-        })),
+        ...(studySheet ? { studySheet } : {}),
+        ...(typeof l.lessonNotes === 'string' && l.lessonNotes.trim() ? { lessonNotes: l.lessonNotes } : {}),
+        parts: l.parts.map((p: any) => {
+          const aiPoints = sanitizeStringList(p.aiPoints);
+          const aiFocusPoints = sanitizeStringList(p.aiFocusPoints);
+          const aiSpecialPoints = sanitizeStringList(p.aiSpecialPoints);
+          const aiSourceMode = VALID_SOURCE_MODES.has(p.aiSourceMode)
+            ? (p.aiSourceMode as StudySheetSourceMode)
+            : undefined;
+          return {
+            id: typeof p.id === 'string' ? p.id : Math.random().toString(36).slice(2, 10),
+            name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Part',
+            ...(typeof p.title === 'string' && p.title.trim() ? { title: p.title } : {}),
+            ...(typeof p.videoLink === 'string' && p.videoLink.trim() ? { videoLink: p.videoLink } : {}),
+            ...(typeof p.videoDurationMinutes === 'number' &&
+            Number.isFinite(p.videoDurationMinutes) &&
+            p.videoDurationMinutes > 0
+              ? { videoDurationMinutes: Math.round(p.videoDurationMinutes) }
+              : {}),
+            watched: !!p.watched,
+            pastPaper: !!p.pastPaper,
+            ...(aiPoints ? { aiPoints } : {}),
+            ...(aiFocusPoints ? { aiFocusPoints } : {}),
+            ...(aiSpecialPoints ? { aiSpecialPoints } : {}),
+            ...(aiSourceMode ? { aiSourceMode } : {}),
+            ...(typeof p.aiUpdatedAt === 'string' && p.aiUpdatedAt ? { aiUpdatedAt: p.aiUpdatedAt } : {}),
+            ...(typeof p.userContext === 'string' && p.userContext.trim() ? { userContext: p.userContext } : {}),
+            ...(typeof p.userNote === 'string' && p.userNote.trim() ? { userNote: p.userNote } : {}),
+            ...(p.focusFlagged === true ? { focusFlagged: true } : {}),
+          };
+        }),
       };
     }
 
@@ -183,6 +294,7 @@ const cleanState = (raw: any): AppState => {
     revisits: dedupedRevisits,
     dailyEntries: raw.dailyEntries && typeof raw.dailyEntries === 'object' ? raw.dailyEntries : {},
     examDate: typeof raw.examDate === 'string' ? raw.examDate : undefined,
+    revisitLanguage: raw.revisitLanguage === 'en' ? 'en' : 'si',
   };
 };
 
@@ -191,6 +303,12 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export const StoreProvider = ({ children }: { children: ReactNode }) => {
   const [state, setState] = useState<AppState>(defaultState);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [studySheetStatus, setStudySheetStatus] = useState<Record<string, StudySheetAnalysisStatus>>({});
+
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
+  const inFlightLessonsRef = useRef<Set<string>>(new Set());
+  const autoAttemptedSigRef = useRef<Record<string, string>>({});
 
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -309,6 +427,13 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       examDate: date,
     }));
   };
+
+  const setRevisitLanguage = useCallback((lang: StudySheetLanguage) => {
+    setState((prev) => ({
+      ...prev,
+      revisitLanguage: lang,
+    }));
+  }, []);
 
   const updateLesson = (id: string, updates: Partial<Lesson>) => {
     setState((prev) => {
@@ -575,6 +700,504 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     };
   };
 
+  const postRevisitJson = async <T,>(
+    endpoint: string,
+    body: unknown,
+    timeoutMs = 55000
+  ): Promise<{ ok: boolean; data?: T; error?: string }> => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const rawText = await response.text().catch(() => '');
+      let parsed: Record<string, unknown> = {};
+      if (rawText) {
+        try {
+          const json = JSON.parse(rawText);
+          if (json && typeof json === 'object') {
+            parsed = json as Record<string, unknown>;
+          }
+        } catch {
+          // Non-JSON proxy or server error page
+        }
+      }
+
+      if (!response.ok) {
+        const serverMsg = typeof parsed.error === 'string' && parsed.error.trim() ? parsed.error.trim() : '';
+        if (serverMsg) {
+          return { ok: false, error: serverMsg };
+        }
+        const plainSnippet = rawText
+          ? rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
+          : '';
+        if (response.status === 403) {
+          return {
+            ok: false,
+            error: plainSnippet
+              ? `Access blocked (HTTP 403): ${plainSnippet}`
+              : 'Preview proxy returned HTTP 403. Reload the preview or open in a new tab and retry.',
+          };
+        }
+        if (response.status === 504 || response.status === 408) {
+          return {
+            ok: false,
+            error: `Request timed out (HTTP ${response.status}). Tap Retry to continue.`,
+          };
+        }
+        if (response.status === 429) {
+          return {
+            ok: false,
+            error: 'Gemini API rate limit reached. Wait a moment and tap Retry.',
+          };
+        }
+        if (response.status >= 500) {
+          return {
+            ok: false,
+            error: `Server temporarily unavailable (HTTP ${response.status}). Please tap Retry.`,
+          };
+        }
+        return {
+          ok: false,
+          error: plainSnippet
+            ? `Analysis request failed (HTTP ${response.status}): ${plainSnippet}`
+            : `Analysis request failed (HTTP ${response.status}). Please retry.`,
+        };
+      }
+
+      return { ok: true, data: parsed as T };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          ok: false,
+          error: 'Video reading timed out. Tap Retry to resume.',
+        };
+      }
+      return {
+        ok: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Network error while generating study sheet.',
+      };
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  const analyzeLessonForRevisit = useCallback(
+    async (
+      lessonId: string,
+      options?: {
+        forceRefresh?: boolean;
+        resumeUnanalyzed?: boolean;
+        onlyPartId?: string;
+        overridePartContext?: { partId: string; userContext: string };
+        language?: StudySheetLanguage;
+      }
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const current = stateRef.current;
+      const activeLanguage: StudySheetLanguage = options?.language || current.revisitLanguage || 'si';
+      const lesson = current.lessons.find((l) => l.id === lessonId);
+      if (!lesson) return { ok: false, error: 'Lesson not found.' };
+
+      const baseParts = Array.isArray(lesson.parts) ? lesson.parts : [];
+      const effectiveParts = options?.overridePartContext
+        ? baseParts.map((p) =>
+            p.id === options.overridePartContext!.partId
+              ? { ...p, userContext: options.overridePartContext!.userContext.trim() || undefined }
+              : p
+          )
+        : baseParts;
+
+      if (options?.overridePartContext) {
+        setState((prev) => ({
+          ...prev,
+          lessons: prev.lessons.map((l) =>
+            l.id === lessonId
+              ? {
+                  ...l,
+                  parts: (l.parts || []).map((p) =>
+                    p.id === options.overridePartContext!.partId
+                      ? {
+                          ...p,
+                          userContext: options.overridePartContext!.userContext.trim() || undefined,
+                        }
+                      : p
+                  ),
+                }
+              : l
+          ),
+        }));
+      }
+
+      if (effectiveParts.length === 0) {
+        return { ok: false, error: 'This lesson has no parts to analyze.' };
+      }
+
+      const candidateParts = options?.onlyPartId
+        ? effectiveParts.filter((p) => p.id === options.onlyPartId)
+        : effectiveParts;
+
+      if (candidateParts.length === 0) {
+        return { ok: false, error: 'Selected part not found.' };
+      }
+
+      const needsLanguageRegen = lesson.studySheet?.language !== activeLanguage;
+      const targetParts =
+        options?.resumeUnanalyzed && !options?.forceRefresh && !options?.onlyPartId && !needsLanguageRegen
+          ? candidateParts.filter((p) => !p.aiSourceMode)
+          : candidateParts;
+
+      const partsToProcess = targetParts.length > 0 ? targetParts : candidateParts;
+
+      const signature = computeLessonPartsSignature({ name: lesson.name, parts: effectiveParts }, activeLanguage);
+      if (
+        !options?.forceRefresh &&
+        !options?.resumeUnanalyzed &&
+        !options?.onlyPartId &&
+        lesson.studySheet?.partsSignature === signature &&
+        lesson.studySheet?.status !== 'error'
+      ) {
+        return { ok: true };
+      }
+
+      if (inFlightLessonsRef.current.has(lessonId)) {
+        return { ok: false, error: 'Analysis is already running for this lesson.' };
+      }
+
+      inFlightLessonsRef.current.add(lessonId);
+      autoAttemptedSigRef.current[lessonId] = signature;
+      setStudySheetStatus((prev) => ({
+        ...prev,
+        [lessonId]: {
+          state: 'analyzing',
+          completedParts: 0,
+          totalParts: partsToProcess.length,
+          currentPartName: partsToProcess[0]?.name,
+        },
+      }));
+
+      const subjectName = current.subjects.find((s) => s.id === lesson.subjectId)?.name || '';
+
+      try {
+        interface PartApiResponse {
+          part?: {
+            id: string;
+            aiPoints?: string[];
+            aiFocusPoints?: string[];
+            aiSpecialPoints?: string[];
+            aiSourceMode?: StudySheetSourceMode;
+            aiUpdatedAt?: string;
+          };
+        }
+
+        const analyzedMap = new Map<string, NonNullable<PartApiResponse['part']>>();
+
+        for (let i = 0; i < partsToProcess.length; i++) {
+          const part = partsToProcess[i];
+          setStudySheetStatus((prev) => ({
+            ...prev,
+            [lessonId]: {
+              state: 'analyzing',
+              completedParts: i,
+              totalParts: partsToProcess.length,
+              currentPartName: part.name,
+            },
+          }));
+
+          const partRes = await postRevisitJson<PartApiResponse>(
+            '/api/revisit/analyze-part',
+            {
+              subjectName,
+              lessonName: lesson.name,
+              language: activeLanguage,
+              part: {
+                id: part.id,
+                name: part.name,
+                title: part.title,
+                videoLink: part.videoLink,
+                userContext: part.userContext,
+              },
+            },
+            55000
+          );
+
+          if (!partRes.ok) {
+            const errMsg = partRes.error || 'Could not analyze this part right now.';
+            setStudySheetStatus((prev) => ({
+              ...prev,
+              [lessonId]: { state: 'error', error: errMsg },
+            }));
+            return { ok: false, error: errMsg };
+          }
+
+          if (!partRes.data?.part) {
+            const errMsg = 'Invalid response from video analysis service.';
+            setStudySheetStatus((prev) => ({
+              ...prev,
+              [lessonId]: { state: 'error', error: errMsg },
+            }));
+            return { ok: false, error: errMsg };
+          }
+
+          const incoming = partRes.data.part;
+          analyzedMap.set(incoming.id, incoming);
+
+          // Incrementally persist each finished part immediately
+          setState((prev) => ({
+            ...prev,
+            lessons: prev.lessons.map((l) => {
+              if (l.id !== lessonId) return l;
+              const mergedParts = (l.parts || []).map((existingPart) => {
+                if (existingPart.id !== incoming.id) return existingPart;
+                return {
+                  ...existingPart,
+                  aiPoints: incoming.aiPoints || [],
+                  aiFocusPoints: incoming.aiFocusPoints || [],
+                  aiSpecialPoints: incoming.aiSpecialPoints || [],
+                  aiSourceMode: incoming.aiSourceMode || 'unavailable',
+                  aiUpdatedAt: incoming.aiUpdatedAt || new Date().toISOString(),
+                };
+              });
+              return { ...l, parts: mergedParts };
+            }),
+          }));
+
+          if (i < partsToProcess.length - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+        }
+
+        const latestLesson = stateRef.current.lessons.find((l) => l.id === lessonId) || lesson;
+        const latestParts = (latestLesson.parts || effectiveParts).map((p) => {
+          const incoming = analyzedMap.get(p.id);
+          if (!incoming) return p;
+          return {
+            ...p,
+            aiPoints: incoming.aiPoints || [],
+            aiFocusPoints: incoming.aiFocusPoints || [],
+            aiSpecialPoints: incoming.aiSpecialPoints || [],
+            aiSourceMode: incoming.aiSourceMode || 'unavailable',
+            aiUpdatedAt: incoming.aiUpdatedAt || new Date().toISOString(),
+          };
+        });
+
+        const hasAnyUsable = latestParts.some(
+          (p) =>
+            p.aiSourceMode &&
+            p.aiSourceMode !== 'unavailable' &&
+            ((p.aiPoints && p.aiPoints.length > 0) ||
+              (p.aiFocusPoints && p.aiFocusPoints.length > 0) ||
+              (p.aiSpecialPoints && p.aiSpecialPoints.length > 0))
+        );
+
+        let nextOverview = latestLesson.studySheet?.overview || '';
+        let nextSpecialPoints = latestLesson.studySheet?.specialPoints || [];
+        let generatedAt = new Date().toISOString();
+
+        const isSinglePartUpdate = Boolean(options?.onlyPartId);
+        const needsSynthesis =
+          hasAnyUsable && (!isSinglePartUpdate || !latestLesson.studySheet?.overview);
+
+        if (needsSynthesis) {
+          setStudySheetStatus((prev) => ({
+            ...prev,
+            [lessonId]: {
+              state: 'analyzing',
+              completedParts: partsToProcess.length,
+              totalParts: partsToProcess.length,
+              currentPartName: 'Lesson summary',
+            },
+          }));
+
+          const synthRes = await postRevisitJson<{
+            overview?: string;
+            specialPoints?: string[];
+            generatedAt?: string;
+          }>(
+            '/api/revisit/synthesize-lesson',
+            {
+              subjectName,
+              lessonName: lesson.name,
+              language: activeLanguage,
+              parts: latestParts.map((p) => ({
+                id: p.id,
+                partName: p.name,
+                aiPoints: p.aiPoints || [],
+                aiFocusPoints: p.aiFocusPoints || [],
+                aiSpecialPoints: p.aiSpecialPoints || [],
+                aiSourceMode: p.aiSourceMode || 'unavailable',
+              })),
+            },
+            25000
+          );
+
+          if (synthRes.ok && synthRes.data) {
+            if (typeof synthRes.data.overview === 'string') {
+              nextOverview = synthRes.data.overview;
+            }
+            if (Array.isArray(synthRes.data.specialPoints)) {
+              nextSpecialPoints = synthRes.data.specialPoints;
+            }
+            if (typeof synthRes.data.generatedAt === 'string') {
+              generatedAt = synthRes.data.generatedAt;
+            }
+          }
+        }
+
+        setState((prev) => ({
+          ...prev,
+          lessons: prev.lessons.map((l) => {
+            if (l.id !== lessonId) return l;
+            const mergedParts = (l.parts || []).map((existingPart) => {
+              const incoming = analyzedMap.get(existingPart.id);
+              if (!incoming) return existingPart;
+              return {
+                ...existingPart,
+                aiPoints: incoming.aiPoints || [],
+                aiFocusPoints: incoming.aiFocusPoints || [],
+                aiSpecialPoints: incoming.aiSpecialPoints || [],
+                aiSourceMode: incoming.aiSourceMode || 'unavailable',
+                aiUpdatedAt: incoming.aiUpdatedAt || generatedAt,
+              };
+            });
+
+            const nextHasUnavailable = mergedParts.some((p) => p.aiSourceMode === 'unavailable');
+            const nextHasUsable = mergedParts.some((p) => p.aiSourceMode && p.aiSourceMode !== 'unavailable');
+
+            return {
+              ...l,
+              parts: mergedParts,
+              studySheet: {
+                overview: nextOverview,
+                specialPoints: nextSpecialPoints,
+                generatedAt,
+                status: !nextHasUsable ? 'partial' : nextHasUnavailable ? 'partial' : 'ready',
+                language: activeLanguage,
+                partsSignature: computeLessonPartsSignature({ name: l.name, parts: mergedParts }, activeLanguage),
+              },
+            };
+          }),
+        }));
+
+        setStudySheetStatus((prev) => ({
+          ...prev,
+          [lessonId]: { state: 'idle' },
+        }));
+
+        return { ok: true };
+      } catch (err) {
+        const errMsg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Network error while generating study sheet.';
+        setStudySheetStatus((prev) => ({
+          ...prev,
+          [lessonId]: { state: 'error', error: errMsg },
+        }));
+        return { ok: false, error: errMsg };
+      } finally {
+        inFlightLessonsRef.current.delete(lessonId);
+      }
+    },
+    []
+  );
+
+  // Auto-generate Smart Revisit Study Sheets 1 lesson at a time to prevent rate-limit bursts
+  useEffect(() => {
+    if (!isLoaded || inFlightLessonsRef.current.size > 0) return;
+
+    const activeLang: StudySheetLanguage = state.revisitLanguage === 'en' ? 'en' : 'si';
+    const pendingLessonIds = new Set(state.revisits.filter((r) => !r.done).map((r) => r.lessonId));
+    const anyRevisitLessonIds = new Set(state.revisits.map((r) => r.lessonId));
+
+    const candidates = state.lessons
+      .filter((lesson) => {
+        if (!lesson.done || !anyRevisitLessonIds.has(lesson.id)) return false;
+        const parts = Array.isArray(lesson.parts) ? lesson.parts : [];
+        if (parts.length === 0) return false;
+        const hasAnySourceMaterial = parts.some(
+          (p) => Boolean(p.videoLink?.trim()) || Boolean(p.title?.trim()) || Boolean(p.userContext?.trim())
+        );
+        if (!hasAnySourceMaterial) return false;
+        const sig = computeLessonPartsSignature(lesson, activeLang);
+        if (lesson.studySheet?.partsSignature === sig && lesson.studySheet?.status !== 'error') {
+          return false;
+        }
+        if (autoAttemptedSigRef.current[lesson.id] === sig) {
+          return false;
+        }
+        if (studySheetStatus[lesson.id]?.state === 'error' || studySheetStatus[lesson.id]?.state === 'analyzing') {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const aPending = pendingLessonIds.has(a.id) ? 0 : 1;
+        const bPending = pendingLessonIds.has(b.id) ? 0 : 1;
+        return aPending - bPending;
+      });
+
+    if (candidates.length > 0) {
+      void analyzeLessonForRevisit(candidates[0].id, {
+        resumeUnanalyzed: true,
+        language: activeLang,
+      });
+    }
+  }, [isLoaded, state.lessons, state.revisits, state.revisitLanguage, studySheetStatus, analyzeLessonForRevisit]);
+
+  const togglePartFocusFlag = useCallback((lessonId: string, partId: string): boolean => {
+    let nextValue = false;
+    setState((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) => {
+        if (l.id !== lessonId) return l;
+        return {
+          ...l,
+          parts: (l.parts || []).map((p) => {
+            if (p.id !== partId) return p;
+            nextValue = !p.focusFlagged;
+            return { ...p, focusFlagged: nextValue };
+          }),
+        };
+      }),
+    }));
+    return nextValue;
+  }, []);
+
+  const updatePartNote = useCallback((lessonId: string, partId: string, userNote: string) => {
+    setState((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) => {
+        if (l.id !== lessonId) return l;
+        return {
+          ...l,
+          parts: (l.parts || []).map((p) =>
+            p.id === partId ? { ...p, userNote: userNote.trim() ? userNote : undefined } : p
+          ),
+        };
+      }),
+    }));
+  }, []);
+
+  const updateLessonNotes = useCallback((lessonId: string, lessonNotes: string) => {
+    setState((prev) => ({
+      ...prev,
+      lessons: prev.lessons.map((l) =>
+        l.id === lessonId ? { ...l, lessonNotes: lessonNotes.trim() ? lessonNotes : undefined } : l
+      ),
+    }));
+  }, []);
+
   if (!isLoaded) return null;
 
   return (
@@ -593,7 +1216,14 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         saveDailyEntry,
         updateDailyEntry: saveDailyEntry,
         setExamDate,
+        revisitLanguage: state.revisitLanguage === 'en' ? 'en' : 'si',
+        setRevisitLanguage,
         importState,
+        studySheetStatus,
+        analyzeLessonForRevisit,
+        togglePartFocusFlag,
+        updatePartNote,
+        updateLessonNotes,
       }}
     >
       {children}

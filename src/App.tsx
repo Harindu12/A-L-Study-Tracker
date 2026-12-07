@@ -1,5 +1,6 @@
 import React from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { HomeTab } from './components/HomeTab';
 import { CalendarTab } from './components/CalendarTab';
 import { StatsTab } from './components/StatsTab';
 import { RevisitTab } from './components/RevisitTab';
@@ -7,6 +8,7 @@ import { LessonsTab } from './components/LessonsTab';
 import { BottomNav, DesktopNavRail, useQuickAddAction } from './components/BottomNav';
 import { NavigationProvider, useNavigation } from './navigation';
 import { SakugaFeedbackProvider, useSakugaFeedback } from './sakugaFeedback';
+import { AppButton } from './components/ui/Controls';
 import { useStore } from './store';
 import { ArrowLeft, Plus } from 'lucide-react';
 
@@ -14,7 +16,7 @@ function AppContent() {
   const { tab, setTab, activeSubjectId, closeSubject } = useNavigation();
   const { subjects } = useStore();
   const quickAdd = useQuickAddAction();
-  const { emitButtonBurstVfx, playUiSound, triggerHaptic } = useSakugaFeedback();
+  const { playUiSound, triggerHaptic } = useSakugaFeedback();
 
   const activeSubject =
     tab === 'lessons' && activeSubjectId
@@ -22,21 +24,22 @@ function AppContent() {
       : undefined;
 
   const getHeaderTitle = () => {
-    if (tab === 'calendar') return 'Today';
+    if (tab === 'home') return 'Overview';
+    if (tab === 'calendar') return 'Schedule';
     if (tab === 'lessons') return activeSubject ? activeSubject.name : 'Curriculum';
-    if (tab === 'revisit') return 'Spaced Repetition';
+    if (tab === 'revisit') return 'Revisit';
     return 'Stats';
   };
 
   return (
-    <div className="h-[100dvh] min-h-screen bg-[#F6F4EF] text-[#181715] relative font-sans antialiased overflow-hidden flex flex-col md:flex-row">
+    <div className="h-[100dvh] min-h-screen bg-[#F6F4EF] text-[#181715] relative font-sans antialiased overflow-x-clip flex flex-col md:flex-row">
       {/* Persistent Desktop / Tablet Left Navigation Rail */}
       <DesktopNavRail />
 
       {/* Main Responsive Viewport */}
-      <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden bg-[#F6F4EF]">
-        {/* Mobile Sticky Compact Header (52px) */}
-        <header className="md:hidden sticky top-0 z-30 h-[52px] px-4 bg-[#F6F4EF]/94 backdrop-blur-md border-b border-[#E4E0D8] flex items-center justify-between gap-3 flex-shrink-0">
+      <div className="flex-1 min-w-0 h-full flex flex-col overflow-x-clip bg-[#F6F4EF]">
+        {/* Mobile Sticky Compact Header (48px — single thumb-zone FAB lives in BottomNav) */}
+        <header className="md:hidden sticky top-0 z-30 h-[48px] px-4 bg-[#F6F4EF]/94 backdrop-blur-md border-b border-[#E4E0D8]/80 flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeSubject && (
               <button
@@ -56,40 +59,26 @@ function AppContent() {
               {getHeaderTitle()}
             </h1>
           </div>
-
-          <button
-            type="button"
-            onClick={(e) => {
-              emitButtonBurstVfx(e.currentTarget, { major: true });
-              quickAdd.trigger();
-            }}
-            className="sakuga-pressable min-h-[36px] px-3 py-1.5 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap flex-shrink-0 cursor-pointer"
-          >
-            <Plus size={14} strokeWidth={2.5} />
-            <span>{quickAdd.label}</span>
-          </button>
         </header>
 
         {/* Scrollable Content Region */}
-        <main className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
-          <div className="max-w-5xl lg:max-w-6xl mx-auto w-full px-4 md:px-7 lg:px-8 pt-3 md:pt-7 pb-20 md:pb-10 flex flex-col">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-clip scrollbar-hide">
+          <div className="max-w-5xl lg:max-w-6xl mx-auto w-full px-4 md:px-7 lg:px-8 pt-3.5 md:pt-7 pb-24 md:pb-10 flex flex-col">
             {/* Desktop Clean Top Bar (for non-subject views; SubjectLessonList renders its own back header on desktop) */}
             {!(tab === 'lessons' && activeSubject) && (
-              <div className="hidden md:flex items-center justify-between gap-4 mb-6">
+              <div className="hidden md:flex items-center justify-between gap-4 mb-6 overflow-visible">
                 <h1 className="font-sans text-2xl lg:text-[1.85rem] font-extrabold text-[#181715] tracking-tight m-0">
                   {getHeaderTitle()}
                 </h1>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    emitButtonBurstVfx(e.currentTarget, { major: true });
-                    quickAdd.trigger();
-                  }}
-                  className="sakuga-pressable min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                <AppButton
+                  onClick={() => quickAdd.trigger()}
+                  className="flex-shrink-0"
                 >
-                  <Plus size={15} strokeWidth={2.4} />
-                  <span>{quickAdd.label}</span>
-                </button>
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Plus size={15} strokeWidth={2.4} />
+                    <span>{quickAdd.label}</span>
+                  </span>
+                </AppButton>
               </div>
             )}
 
@@ -101,6 +90,7 @@ function AppContent() {
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
               >
+                {tab === 'home' && <HomeTab />}
                 {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
                 {tab === 'stats' && <StatsTab />}
                 {tab === 'revisit' && <RevisitTab />}
@@ -111,7 +101,7 @@ function AppContent() {
         </main>
       </div>
 
-      {/* Sleek Mobile Docked Bottom Tab Bar */}
+      {/* Floating Mobile Pill Navigation + Quick-Add FAB */}
       <BottomNav />
     </div>
   );

@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useStore } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
-import { SakugaProgressBar } from './ui/SakugaControls';
+import { AppButton, AppProgressBar } from './ui/Controls';
 import { RollingNumber, SpringModal } from './ui/MotionPrimitives';
 import { todayStr, mondayOf, addDays } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
@@ -53,7 +53,7 @@ interface SubjectPaceData {
 export const StatsTab: React.FC = () => {
   const { subjects, lessons, dailyEntries, revisits, examDate, updateSubject } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
-  const { emitButtonBurstVfx } = useSakugaFeedback();
+  const { showToast } = useSakugaFeedback();
 
   const [customTargets, setCustomTargets] = useState<Record<string, number>>(() => {
     try {
@@ -317,6 +317,7 @@ export const StatsTab: React.FC = () => {
       if (typeof updateSubject === 'function' && subjects.some((s) => s.id === editingSubject.id)) {
         updateSubject(editingSubject.id, { targetCount: parsed });
       }
+      showToast('Target saved');
     }
     closeOverlay();
   };
@@ -328,6 +329,7 @@ export const StatsTab: React.FC = () => {
     if (typeof updateSubject === 'function' && subjects.some((s) => s.id === subjId)) {
       updateSubject(subjId, { targetCount: undefined });
     }
+    showToast('Target reset');
     if (editingSubject && editingSubject.id === subjId) {
       closeOverlay();
     }
@@ -355,7 +357,7 @@ export const StatsTab: React.FC = () => {
         </div>
 
         {/* Mobile & Tablet (< 1024px): Unified Hairline-Divided Sheet (eliminates 2+1 orphan card gap) */}
-        <div className="lg:hidden bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-hidden divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+        <div className="lg:hidden bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
           {subjectPaces.map((sp) => {
             const pacePct = Math.min(
               100,
@@ -382,19 +384,21 @@ export const StatsTab: React.FC = () => {
                       <h3 className="font-sans font-bold text-sm text-[#181715] truncate m-0 leading-snug">
                         {sp.name}
                       </h3>
-                      <span
-                        className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold mt-0.5 ${
-                          sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
-                        }`}
-                        title={
-                          sp.isOnTrack
-                            ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
-                            : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
-                        }
-                      >
-                        {sp.isOnTrack ? <Check size={11} strokeWidth={2.75} /> : <Clock size={11} />}
-                        <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
-                      </span>
+                      <div className="inline-flex items-center gap-1.5 mt-0.5">
+                        <span
+                          className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
+                            sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
+                          }`}
+                          title={
+                            sp.isOnTrack
+                              ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
+                              : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
+                          }
+                        >
+                          {sp.isOnTrack ? <Check size={11} strokeWidth={2.75} /> : <Clock size={11} />}
+                          <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -409,24 +413,26 @@ export const StatsTab: React.FC = () => {
                 </div>
 
                 {/* Progress Bar */}
-                <SakugaProgressBar percentage={pacePct} color={sp.accentColor} />
+                <AppProgressBar percentage={pacePct} color={sp.accentColor} className="py-1" />
 
                 {/* Row Footer: Target Edit & Reset / Remaining */}
                 <div className="flex items-center justify-between gap-2 text-xs font-sans">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditTarget(sp)}
-                    className="min-h-[36px] -my-1.5 inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group"
-                    title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
-                  >
-                    <span className="tabular-nums">
-                      Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
-                      {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
-                    </span>
-                    {!sp.isOverridden && (
-                      <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
-                    )}
-                  </button>
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditTarget(sp)}
+                      className="min-h-[36px] -my-1.5 inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group"
+                      title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
+                    >
+                      <span className="tabular-nums">
+                        Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
+                        {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                      </span>
+                      {!sp.isOverridden && (
+                        <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
+                      )}
+                    </button>
+                  </div>
 
                   {sp.isOverridden ? (
                     <button
@@ -482,20 +488,22 @@ export const StatsTab: React.FC = () => {
                     {getSubjectIcon(sp.name)}
                   </div>
 
-                  {/* Unboxed status label with explicit icon */}
-                  <span
-                    className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold flex-shrink-0 ${
-                      sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
-                    }`}
-                    title={
-                      sp.isOnTrack
-                        ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
-                        : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
-                    }
-                  >
-                    {sp.isOnTrack ? <Check size={12} strokeWidth={2.75} /> : <Clock size={12} />}
-                    <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
-                  </span>
+                  {/* Unboxed status label with explicit icon + tooltip */}
+                  <div className="inline-flex items-center gap-1.5 flex-shrink-0">
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
+                        sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
+                      }`}
+                      title={
+                        sp.isOnTrack
+                          ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
+                          : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
+                      }
+                    >
+                      {sp.isOnTrack ? <Check size={12} strokeWidth={2.75} /> : <Clock size={12} />}
+                      <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
+                    </span>
+                  </div>
                 </div>
 
                 {/* Middle: Subject Name + Focal Tabular Metric + Color Track */}
@@ -511,29 +519,31 @@ export const StatsTab: React.FC = () => {
                       / {sp.weeklyTarget}
                     </span>
                   </div>
-                  <SakugaProgressBar
+                  <AppProgressBar
                     percentage={pacePct}
                     color={sp.accentColor}
-                    className="mt-2.5"
+                    className="mt-2.5 py-0.5"
                   />
                 </div>
 
                 {/* Footer: Editable Target */}
                 <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between gap-2 text-xs font-sans">
-                  <button
-                    type="button"
-                    onClick={() => handleOpenEditTarget(sp)}
-                    className="inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group min-h-[28px]"
-                    title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
-                  >
-                    <span className="tabular-nums">
-                      Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
-                      {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
-                    </span>
-                    {!sp.isOverridden && (
-                      <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
-                    )}
-                  </button>
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditTarget(sp)}
+                      className="inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group min-h-[28px]"
+                      title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
+                    >
+                      <span className="tabular-nums">
+                        Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
+                        {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                      </span>
+                      {!sp.isOverridden && (
+                        <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
+                      )}
+                    </button>
+                  </div>
 
                   {sp.isOverridden ? (
                     <button
@@ -566,11 +576,11 @@ export const StatsTab: React.FC = () => {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {/* Card 1: Streak and Weekly Total */}
+          {/* Card 1: Streak and Weekly Total (flat card, no image) */}
           <div className="md:col-span-2 bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl p-4 sm:p-5 shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
             <div className="flex items-center justify-between gap-4">
               <div>
-                <div className="flex items-center gap-1.5 text-xs font-sans font-semibold text-[#78716C] mb-1.5">
+                <div className="flex items-center gap-1.5 text-xs font-sans font-medium text-[#78716C] mb-1.5">
                   <Flame size={14} className="text-[#D97706]" />
                   <span>Current streak</span>
                 </div>
@@ -578,24 +588,24 @@ export const StatsTab: React.FC = () => {
                   <span className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none">
                     <RollingNumber value={currentStreak} />
                   </span>
-                  <span className="font-sans text-sm sm:text-base font-semibold text-[#78716C] leading-none">
+                  <span className="font-sans text-sm sm:text-base font-medium text-[#78716C] leading-none">
                     {currentStreak === 1 ? 'day' : 'days'}
                   </span>
                 </div>
               </div>
 
-              <div className="w-[1px] h-11 bg-[#EFECE6] flex-shrink-0" />
+              <div className="w-[1px] h-12 bg-[#EFECE6] flex-shrink-0" />
 
               <div className="text-right">
-                <div className="flex items-center justify-end gap-1.5 text-xs font-sans font-semibold text-[#78716C] mb-1.5">
-                  <BookOpen size={14} className="text-[#181715]" />
+                <div className="flex items-center justify-end gap-1.5 text-xs font-sans font-medium text-[#78716C] mb-1.5">
+                  <BookOpen size={14} className="text-[#57534E]" />
                   <span>Watched this week</span>
                 </div>
                 <div className="flex items-baseline justify-end gap-1.5 tabular-nums">
                   <span className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none">
                     <RollingNumber value={weeklyTotalWatched} />
                   </span>
-                  <span className="font-sans text-sm sm:text-base font-semibold text-[#78716C] leading-none">
+                  <span className="font-sans text-sm sm:text-base font-medium text-[#78716C] leading-none">
                     {weeklyTotalWatched === 1 ? 'part' : 'parts'}
                   </span>
                 </div>
@@ -615,8 +625,8 @@ export const StatsTab: React.FC = () => {
                 <div className="font-sans text-3xl sm:text-4xl font-extrabold text-[#181715] tracking-tight leading-none tabular-nums">
                   <RollingNumber value={daysOnTarget} />/7
                 </div>
-                <div className="text-xs font-sans font-medium text-[#78716C] mt-1.5 leading-tight">
-                  Days on target
+                <div className="inline-flex items-center gap-1.5 text-xs font-sans font-medium text-[#78716C] mt-1.5 leading-tight">
+                  <span>Days on target</span>
                 </div>
               </div>
 
@@ -803,27 +813,19 @@ export const StatsTab: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center justify-end gap-2 pt-1">
               {customTargets[editingSubject.id] !== undefined && (
-                <button
-                  type="button"
+                <AppButton
+                  variant="secondary"
                   onClick={() => handleResetTarget(editingSubject.id)}
-                  className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl border border-[#E4E0D8] text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF] font-sans font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <RotateCcw size={13} />
                   <span>Reset Auto</span>
-                </button>
+                </AppButton>
               )}
-              <button
-                type="button"
-                onClick={(e) => {
-                  emitButtonBurstVfx(e.currentTarget, { major: true });
-                  handleSaveTarget();
-                }}
-                className="sakuga-pressable flex-1 min-h-[40px] py-2 px-3 rounded-xl bg-[#181715] text-[#FFFDF9] font-sans font-bold text-xs hover:bg-[#2E2C28] cursor-pointer"
-              >
+              <AppButton onClick={handleSaveTarget}>
                 Save Target
-              </button>
+              </AppButton>
             </div>
           </>
         )}

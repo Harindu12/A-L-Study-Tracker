@@ -4,6 +4,9 @@ export interface Subject {
   targetCount?: number;
 }
 
+export type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'unavailable';
+export type StudySheetLanguage = 'si' | 'en';
+
 export interface LessonPart {
   id: string;
   name: string;
@@ -12,6 +15,24 @@ export interface LessonPart {
   videoDurationMinutes?: number;
   watched: boolean;
   pastPaper?: boolean;
+  aiPoints?: string[];
+  aiFocusPoints?: string[];
+  aiSpecialPoints?: string[];
+  aiSourceMode?: StudySheetSourceMode;
+  aiUpdatedAt?: string;
+  userContext?: string;
+  userNote?: string;
+  focusFlagged?: boolean;
+}
+
+export interface LessonStudySheet {
+  overview: string;
+  specialPoints: string[];
+  generatedAt: string;
+  status: 'ready' | 'partial' | 'error';
+  language?: StudySheetLanguage;
+  errorMessage?: string;
+  partsSignature?: string;
 }
 
 export interface Lesson {
@@ -23,6 +44,8 @@ export interface Lesson {
   confidence?: 'L' | 'M' | 'H' | null;
   completedDate: string | null;
   parts?: LessonPart[];
+  studySheet?: LessonStudySheet;
+  lessonNotes?: string;
 }
 
 export interface Revisit {
