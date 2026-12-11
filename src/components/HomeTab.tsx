@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
   Atom,
@@ -10,6 +11,7 @@ import {
   Flame,
   FlaskConical,
   Plus,
+  Repeat,
   RotateCcw,
 } from 'lucide-react';
 import { useStore } from '../store';
@@ -19,8 +21,14 @@ import { todayStr } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
 import { calculateStudyStreak } from '../utils/duration';
 import { computeWeeklyPaceSummary } from '../utils/weeklyPace';
+import { getMergedHourBlocksForDate, materializeRecurringBlock } from '../utils/recurring';
 import { CrispPhotoBackdrop } from './ui/CrispPhotoBackdrop';
-import { RollingNumber } from './ui/MotionPrimitives';
+import {
+  IOS_BOUNCE_SPRING,
+  IOS_TAP_SPRING,
+  RollingNumber,
+  StaggerItem,
+} from './ui/MotionPrimitives';
 
 interface HomeTaskItem {
   id: string;
@@ -35,6 +43,8 @@ interface HomeTaskItem {
   lessonId?: string;
   partId?: string;
   accentColor: string;
+  recurringId?: string;
+  isVirtualRecurring?: boolean;
 }
 
 function parseTimeToMinutes(raw?: string): number {
@@ -83,6 +93,7 @@ export const HomeTab: React.FC = () => {
     subjects,
     lessons,
     dailyEntries,
+    recurringBlocks,
     revisits,
     examDate,
     saveDailyEntry,
@@ -91,6 +102,8 @@ export const HomeTab: React.FC = () => {
   } = useStore();
   const { setTab, openSubject, openTabOverlay } = useNavigation();
   const { triggerCompletionVfx, playUiSound, triggerHaptic, showToast } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
+  const [bouncedTaskKey, setBouncedTaskKey] = useState<string | null>(null);
 
   const today = todayStr();
 
@@ -151,26 +164,27 @@ export const HomeTab: React.FC = () => {
       }
     }
 
-    if (entry?.hours) {
-      for (const h of entry.hours) {
-        const isBreak = h.category?.toLowerCase() === 'break';
-        if (isBreak) continue;
-        const subject = h.subjectId ? subjectMap.get(h.subjectId) : undefined;
-        const timeSource = h.startTime || h.time;
-        const rawFirstLine = (h.task || '').split('\n')[0]?.trim() || 'Study task';
-        items.push({
-          id: h.id,
-          source: 'hour',
-          title: rawFirstLine,
-          subtitle: subject?.name || h.category || 'Task',
-          timeLabel: formatDisplayTime(timeSource),
-          duration: h.duration || undefined,
-          done: Boolean(h.done),
-          sortMinutes: parseTimeToMinutes(timeSource),
-          subjectId: h.subjectId,
-          accentColor: h.subjectId ? getSubjectColorById(h.subjectId, subjects) : '#181715',
-        });
-      }
+    const mergedHours = getMergedHourBlocksForDate(today, dailyEntries, recurringBlocks);
+    for (const h of mergedHours) {
+      const isBreak = h.category?.toLowerCase() === 'break';
+      if (isBreak) continue;
+      const subject = h.subjectId ? subjectMap.get(h.subjectId) : undefined;
+      const timeSource = h.startTime || h.time;
+      const rawFirstLine = (h.task || '').split('\n')[0]?.split(':')[0]?.trim() || 'Study task';
+      items.push({
+        id: h.id,
+        source: 'hour',
+        title: rawFirstLine,
+        subtitle: subject?.name || h.category || 'Task',
+        timeLabel: formatDisplayTime(timeSource),
+        duration: h.duration || undefined,
+        done: Boolean(h.done),
+        sortMinutes: parseTimeToMinutes(timeSource),
+        subjectId: h.subjectId,
+        accentColor: h.subjectId ? getSubjectColorById(h.subjectId, subjects) : '#181715',
+        recurringId: h.recurringId,
+        isVirtualRecurring: h.isVirtualRecurring,
+      });
     }
 
     for (const r of revisits) {
@@ -195,7 +209,7 @@ export const HomeTab: React.FC = () => {
       if (a.sortMinutes !== b.sortMinutes) return a.sortMinutes - b.sortMinutes;
       return Number(a.done) - Number(b.done);
     });
-  }, [dailyEntries, lessons, revisits, subjects, today]);
+  }, [dailyEntries, recurringBlocks, lessons, revisits, subjects, today]);
 
   const completedTodayCount = useMemo(
     () => todayTasks.filter((t) => t.done).length,
@@ -203,6 +217,11 @@ export const HomeTab: React.FC = () => {
   );
 
   const handleToggleHomeTask = (item: HomeTaskItem, targetEl: HTMLElement | null) => {
+    const taskKey = `${item.source}-${item.id}`;
+    setBouncedTaskKey(taskKey);
+    window.setTimeout(() => {
+      setBouncedTaskKey((prev) => (prev === taskKey ? null : prev));
+    }, 320);
     const nextDone = !item.done;
     const currentEntry = dailyEntries[today] || {
       date: today,
@@ -213,10 +232,21 @@ export const HomeTab: React.FC = () => {
     };
 
     if (item.source === 'hour') {
-      const updatedHours = (currentEntry.hours || []).map((h) =>
-        h.id === item.id ? { ...h, done: nextDone } : h
-      );
-      saveDailyEntry(today, { ...currentEntry, hours: updatedHours });
+      if (item.isVirtualRecurring && item.recurringId) {
+        const rule = recurringBlocks.find((r) => r.id === item.recurringId);
+        if (rule) {
+          const materialized = materializeRecurringBlock(rule, { done: nextDone });
+          saveDailyEntry(today, {
+            ...currentEntry,
+            hours: [...(currentEntry.hours || []), materialized],
+          });
+        }
+      } else {
+        const updatedHours = (currentEntry.hours || []).map((h) =>
+          h.id === item.id ? { ...h, done: nextDone } : h
+        );
+        saveDailyEntry(today, { ...currentEntry, hours: updatedHours });
+      }
     } else if (item.source === 'subject') {
       const updatedSubjects = (currentEntry.subjects || []).map((s) =>
         s.id === item.id ? { ...s, studied: nextDone } : s
@@ -310,8 +340,10 @@ export const HomeTab: React.FC = () => {
   return (
     <div className="flex flex-col gap-6 sm:gap-7">
       {/* Dark Atmospheric Weekly Progress Hero Card */}
-      <button
+      <motion.button
         type="button"
+        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+        transition={IOS_TAP_SPRING}
         onClick={() => {
           playUiSound('tab');
           triggerHaptic('light');
@@ -368,12 +400,14 @@ export const HomeTab: React.FC = () => {
 
         {/* Slim Editorial Progress Track */}
         <div className="relative z-10 mt-5 h-[5px] w-full rounded-full bg-[#FFFDF9]/25 overflow-hidden">
-          <div
-            className="h-full rounded-full bg-[#FFFDF9] transition-all duration-500 ease-out"
-            style={{ width: `${weeklyPace.pacePercent}%` }}
+          <motion.div
+            className="h-full w-full rounded-full bg-[#FFFDF9] origin-left"
+            initial={false}
+            animate={{ scaleX: Math.min(1, Math.max(0, weeklyPace.pacePercent / 100)) }}
+            transition={prefersReduced ? { duration: 0 } : { type: 'spring', stiffness: 260, damping: 28 }}
           />
         </div>
-      </button>
+      </motion.button>
 
       {/* Active Subjects Horizontal Swipeable Carousel (Desktop Multi-Column Grid) */}
       <section aria-label="Active subjects">
@@ -381,8 +415,10 @@ export const HomeTab: React.FC = () => {
           <h2 className="font-sans text-[15px] sm:text-base font-bold text-[#181715] m-0 tracking-tight">
             Active Subjects
           </h2>
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={() => {
               playUiSound('tab');
               triggerHaptic('light');
@@ -392,7 +428,7 @@ export const HomeTab: React.FC = () => {
           >
             <span>See all</span>
             <ArrowRight size={13} strokeWidth={2.2} />
-          </button>
+          </motion.button>
         </div>
 
         {orderedSubjects.length === 0 ? (
@@ -403,14 +439,16 @@ export const HomeTab: React.FC = () => {
             <p className="text-xs font-sans text-[#78716C] m-0">
               Add your A/L subjects to track lessons, video parts, and weekly targets.
             </p>
-            <button
+            <motion.button
               type="button"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               onClick={() => openTabOverlay('lessons', 'curriculum-add-subject')}
               className="mt-1 min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Plus size={14} strokeWidth={2.5} />
               <span>Add Subject</span>
-            </button>
+            </motion.button>
           </div>
         ) : (
           <div>
@@ -419,7 +457,7 @@ export const HomeTab: React.FC = () => {
               onScroll={syncActiveSubjectDot}
               className="flex lg:grid lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-3.5 overflow-x-auto lg:overflow-visible snap-x snap-mandatory scrollbar-hide pb-0.5"
             >
-              {orderedSubjects.map((subj) => {
+              {orderedSubjects.map((subj, idx) => {
                 const statusLabel =
                   subj.totalParts > 0 && subj.overallPercent >= 100
                     ? 'Completed'
@@ -428,73 +466,86 @@ export const HomeTab: React.FC = () => {
                     : 'Not started';
 
                 return (
-                  <button
+                  <StaggerItem
                     key={subj.id}
-                    type="button"
-                    onClick={() => {
-                      playUiSound('tap');
-                      triggerHaptic('light');
-                      openSubject(subj.id);
-                    }}
-                    className={`group snap-start flex-shrink-0 ${
+                    index={idx}
+                    className={`snap-start flex-shrink-0 ${
                       orderedSubjects.length === 1
                         ? 'w-full'
                         : 'w-[calc((100%-12px)/2)] sm:w-[calc((100%-14px)/2)]'
-                    } lg:w-auto text-left rounded-2xl bg-[#FFFDF9] border border-[#E4E0D8] hover:border-[#C7C1B5] p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(24,23,21,0.03)] hover:shadow-[0_6px_18px_-8px_rgba(24,23,21,0.1)] transition-all cursor-pointer flex flex-col justify-between gap-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]`}
+                    } lg:w-auto`}
                   >
-                    {/* Compact Top Row: Tinted Icon Chip + Quiet Unboxed Status */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div
-                        className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 border"
-                        style={{
-                          backgroundColor: `${subj.accentColor}14`,
-                          borderColor: `${subj.accentColor}2A`,
-                          color: subj.accentColor,
-                        }}
-                      >
-                        {renderSubjectGlyph(subj.name, 15)}
-                      </div>
-                      <span
-                        className="text-[11px] font-sans font-semibold tracking-tight leading-none truncate"
-                        style={{
-                          color: statusLabel === 'Completed' ? '#16A34A' : '#78716C',
-                        }}
-                      >
-                        {statusLabel}
-                      </span>
-                    </div>
-
-                    {/* Subject Title & Counts */}
-                    <div className="min-w-0">
-                      <h3 className="font-sans text-[13.5px] sm:text-sm font-bold text-[#181715] truncate m-0 leading-snug">
-                        {subj.name}
-                      </h3>
-                      <p className="text-[11.5px] font-sans text-[#78716C] truncate mt-0.5 m-0 tabular-nums">
-                        {subj.watchedParts}/{subj.totalParts} parts · {subj.totalLessons}{' '}
-                        {subj.totalLessons === 1 ? 'lesson' : 'lessons'}
-                      </p>
-                    </div>
-
-                    {/* Progress Readout & Slim Track */}
-                    <div>
-                      <div className="flex items-center justify-between text-[11px] font-sans font-bold tabular-nums mb-1.5">
-                        <span className="text-[#181715]">{subj.overallPercent}%</span>
-                        <span className="font-medium text-[#78716C]">
-                          {subj.remainingParts} left
+                    <motion.button
+                      type="button"
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      transition={IOS_TAP_SPRING}
+                      onClick={() => {
+                        playUiSound('tap');
+                        triggerHaptic('light');
+                        openSubject(subj.id);
+                      }}
+                      className="group w-full h-full text-left rounded-2xl bg-[#FFFDF9] border border-[#E4E0D8] hover:border-[#C7C1B5] p-3.5 sm:p-4 shadow-[0_1px_2px_rgba(24,23,21,0.03)] hover:shadow-[0_6px_18px_-8px_rgba(24,23,21,0.1)] transition-colors cursor-pointer flex flex-col justify-between gap-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
+                    >
+                      {/* Compact Top Row: Tinted Icon Chip + Quiet Unboxed Status */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div
+                          className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 border"
+                          style={{
+                            backgroundColor: `${subj.accentColor}14`,
+                            borderColor: `${subj.accentColor}2A`,
+                            color: subj.accentColor,
+                          }}
+                        >
+                          {renderSubjectGlyph(subj.name, 15)}
+                        </div>
+                        <span
+                          className="text-[11px] font-sans font-semibold tracking-tight leading-none truncate"
+                          style={{
+                            color: statusLabel === 'Completed' ? '#16A34A' : '#78716C',
+                          }}
+                        >
+                          {statusLabel}
                         </span>
                       </div>
-                      <div className="h-[4px] w-full rounded-full bg-[#EFECE6] overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-400 ease-out"
-                          style={{
-                            width: `${subj.overallPercent}%`,
-                            backgroundColor:
-                              subj.overallPercent >= 100 ? '#16A34A' : subj.accentColor,
-                          }}
-                        />
+
+                      {/* Subject Title & Counts */}
+                      <div className="min-w-0">
+                        <h3 className="font-sans text-[13.5px] sm:text-sm font-bold text-[#181715] truncate m-0 leading-snug">
+                          {subj.name}
+                        </h3>
+                        <p className="text-[11.5px] font-sans text-[#78716C] truncate mt-0.5 m-0 tabular-nums">
+                          {subj.watchedParts}/{subj.totalParts} parts · {subj.totalLessons}{' '}
+                          {subj.totalLessons === 1 ? 'lesson' : 'lessons'}
+                        </p>
                       </div>
-                    </div>
-                  </button>
+
+                      {/* Progress Readout & Slim Track */}
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] font-sans font-bold tabular-nums mb-1.5">
+                          <span className="text-[#181715]">{subj.overallPercent}%</span>
+                          <span className="font-medium text-[#78716C]">
+                            {subj.remainingParts} left
+                          </span>
+                        </div>
+                        <div className="h-[4px] w-full rounded-full bg-[#EFECE6] overflow-hidden">
+                          <motion.div
+                            className="h-full w-full rounded-full origin-left"
+                            initial={false}
+                            animate={{ scaleX: Math.min(1, Math.max(0, subj.overallPercent / 100)) }}
+                            transition={
+                              prefersReduced
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 260, damping: 28 }
+                            }
+                            style={{
+                              backgroundColor:
+                                subj.overallPercent >= 100 ? '#16A34A' : subj.accentColor,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </motion.button>
+                  </StaggerItem>
                 );
               })}
             </div>
@@ -519,7 +570,7 @@ export const HomeTab: React.FC = () => {
                       className="min-h-[28px] px-1 flex items-center justify-center cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#181715] rounded-full"
                     >
                       <span
-                        className={`block h-1.5 rounded-full transition-all duration-200 ${
+                        className={`block h-1.5 rounded-full transition-colors duration-200 ${
                           isActive
                             ? 'w-4 bg-[#181715]'
                             : 'w-1.5 bg-[#D6D1C7] hover:bg-[#A8A29E]'
@@ -575,91 +626,124 @@ export const HomeTab: React.FC = () => {
               <p className="font-sans text-xs text-[#78716C] m-0">
                 {formattedDateHeading} — plan a quick study block or lesson part.
               </p>
-              <button
+              <motion.button
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={() => openTabOverlay('calendar', 'calendar-add-task')}
                 className="mt-2 min-h-[40px] px-4 py-2 rounded-xl bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] text-xs font-sans font-bold inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus size={14} strokeWidth={2.4} />
                 <span>Add Task</span>
-              </button>
+              </motion.button>
             </div>
           ) : (
             <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-[20px] divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)] overflow-hidden">
-              {todayTasks.map((item) => (
-                <div
-                  key={`${item.source}-${item.id}`}
-                  className="px-4 py-3 flex items-center gap-3 hover:bg-[#FAF8F4] transition-colors"
-                >
-                  {/* 44px touch hitbox circular check matching reference editorial style */}
-                  <button
-                    type="button"
-                    role="checkbox"
-                    aria-checked={item.done}
-                    aria-label={
-                      item.done
-                        ? `Mark ${item.title} incomplete`
-                        : `Mark ${item.title} complete`
-                    }
-                    onClick={(e) => handleToggleHomeTask(item, e.currentTarget)}
-                    className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-full flex-shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
-                  >
-                    <span
-                      className={`w-[22px] h-[22px] rounded-full flex items-center justify-center transition-all duration-150 ${
-                        item.done
-                          ? 'bg-[#181715] border-[1.5px] border-[#181715] text-[#FFFDF9]'
-                          : 'bg-transparent border-[1.5px] border-[#C9C3B8] hover:border-[#181715] text-transparent'
-                      }`}
-                    >
-                      <Check size={12} strokeWidth={3} />
-                    </span>
-                  </button>
-
-                  {/* Title & unboxed metadata */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playUiSound('tap');
-                      triggerHaptic('light');
-                      setTab(item.source === 'revisit' ? 'revisit' : 'calendar');
-                    }}
-                    className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 cursor-pointer py-0.5"
-                  >
-                    <div className="min-w-0">
-                      <div
-                        className={`font-sans text-[13.5px] sm:text-sm font-semibold leading-snug truncate ${
+              {todayTasks.map((item, idx) => {
+                const taskKey = `${item.source}-${item.id}`;
+                const isBouncing = bouncedTaskKey === taskKey;
+                return (
+                  <StaggerItem key={taskKey} index={idx}>
+                    <div className="px-4 py-3 flex items-center gap-3 hover:bg-[#FAF8F4] transition-colors">
+                      {/* 44px touch hitbox circular check matching reference editorial style */}
+                      <motion.button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={item.done}
+                        aria-label={
                           item.done
-                            ? 'line-through text-[#78716C]'
-                            : 'text-[#181715]'
-                        }`}
+                            ? `Mark ${item.title} incomplete`
+                            : `Mark ${item.title} complete`
+                        }
+                        whileTap={prefersReduced ? undefined : { scale: 0.9 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={(e) => handleToggleHomeTask(item, e.currentTarget)}
+                        className="w-11 h-11 -ml-2.5 flex items-center justify-center rounded-full flex-shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
                       >
-                        {item.title}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs font-sans text-[#78716C] tabular-nums truncate">
-                        <span className="truncate">{item.subtitle}</span>
-                        {item.timeLabel && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="whitespace-nowrap">{item.timeLabel}</span>
-                          </>
-                        )}
-                        {item.duration && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="whitespace-nowrap">{item.duration}</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
+                        <motion.span
+                          initial={false}
+                          animate={
+                            prefersReduced
+                              ? { scale: 1 }
+                              : isBouncing
+                              ? { scale: [0.8, 1.22, 1] }
+                              : { scale: 1 }
+                          }
+                          transition={
+                            prefersReduced
+                              ? { duration: 0 }
+                              : isBouncing
+                              ? { duration: 0.28, times: [0, 0.5, 1], ease: 'easeOut' }
+                              : IOS_BOUNCE_SPRING
+                          }
+                          className={`w-[22px] h-[22px] rounded-full flex items-center justify-center transition-colors duration-150 ${
+                            item.done
+                              ? 'bg-[#181715] border-[1.5px] border-[#181715] text-[#FFFDF9]'
+                              : 'bg-transparent border-[1.5px] border-[#C9C3B8] hover:border-[#181715] text-transparent'
+                          }`}
+                        >
+                          <Check size={12} strokeWidth={3} />
+                        </motion.span>
+                      </motion.button>
 
-                    <ChevronRight
-                      size={16}
-                      className="text-[#A8A29E] flex-shrink-0"
-                      aria-hidden="true"
-                    />
-                  </button>
-                </div>
-              ))}
+                      {/* Title & unboxed metadata */}
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={() => {
+                          playUiSound('tap');
+                          triggerHaptic('light');
+                          setTab(item.source === 'revisit' ? 'revisit' : 'calendar');
+                        }}
+                        className="flex-1 min-w-0 text-left flex items-center justify-between gap-2 cursor-pointer py-0.5"
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`font-sans text-[13.5px] sm:text-sm font-semibold leading-snug truncate ${
+                              item.done
+                                ? 'line-through text-[#78716C]'
+                                : 'text-[#181715]'
+                            }`}
+                          >
+                            {item.title}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-xs font-sans text-[#78716C] tabular-nums truncate">
+                            <span className="truncate">{item.subtitle}</span>
+                            {item.timeLabel && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="whitespace-nowrap">{item.timeLabel}</span>
+                              </>
+                            )}
+                            {item.duration && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="whitespace-nowrap">{item.duration}</span>
+                              </>
+                            )}
+                            {item.recurringId && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                                  <Repeat size={10.5} strokeWidth={2.2} aria-hidden="true" />
+                                  <span>Weekly</span>
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <ChevronRight
+                          size={16}
+                          className="text-[#A8A29E] flex-shrink-0"
+                          aria-hidden="true"
+                        />
+                      </motion.button>
+                    </div>
+                  </StaggerItem>
+                );
+              })}
             </div>
           )}
         </section>
@@ -691,8 +775,10 @@ export const HomeTab: React.FC = () => {
               </span>
             </div>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               onClick={() => {
                 playUiSound('tab');
                 triggerHaptic('light');
@@ -714,10 +800,12 @@ export const HomeTab: React.FC = () => {
                 </div>
               </div>
               <ChevronRight size={15} className="text-[#A8A29E] flex-shrink-0" />
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               onClick={() => {
                 playUiSound('tab');
                 triggerHaptic('light');
@@ -739,7 +827,7 @@ export const HomeTab: React.FC = () => {
                 </div>
               </div>
               <ChevronRight size={15} className="text-[#A8A29E] flex-shrink-0" />
-            </button>
+            </motion.button>
           </div>
         </aside>
       </div>

@@ -1,9 +1,11 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Home, CalendarDays, BarChart2, RotateCcw, BookOpen, Plus } from 'lucide-react';
 import { useNavigation, Tab } from '../navigation';
 import { useStore } from '../store';
 import { useSakugaFeedback } from '../sakugaFeedback';
 import { AppButton } from './ui/Controls';
+import { IOS_BOUNCE_SPRING, IOS_TAP_SPRING } from './ui/MotionPrimitives';
 import { todayStr } from '../utils';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -53,6 +55,7 @@ export const DesktopNavRail: React.FC = () => {
   const dueCount = useDueRevisitsCount();
   const quickAdd = useQuickAddAction();
   const { emitTabLandingVfx, effectiveVfxEnabled } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const navBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicator, setIndicator] = useState<{ top: number; height: number; ready: boolean }>({
@@ -133,13 +136,15 @@ export const DesktopNavRail: React.FC = () => {
             const showCount = item.id === 'revisit' && dueCount > 0;
 
             return (
-              <button
+              <motion.button
                 key={item.id}
                 ref={(el) => {
                   navBtnRefs.current[item.id] = el;
                 }}
                 id={`rail-tab-${item.id}`}
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={(e) => handleSelectTab(item.id, e.currentTarget)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative z-10 w-full min-h-[42px] px-3 py-2 rounded-xl flex items-center justify-between gap-2.5 text-sm font-sans transition-colors cursor-pointer whitespace-nowrap ${
@@ -162,7 +167,7 @@ export const DesktopNavRail: React.FC = () => {
                     {dueCount}
                   </span>
                 )}
-              </button>
+              </motion.button>
             );
           })}
         </nav>
@@ -180,6 +185,7 @@ export const BottomNav: React.FC = () => {
   const dueCount = useDueRevisitsCount();
   const quickAdd = useQuickAddAction();
   const { emitTabLandingVfx, emitButtonBurstVfx, effectiveVfxEnabled } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
   const [smearing, setSmearing] = useState(false);
 
   // If an overlay sheet/modal is active, hide the floating bar and plus button
@@ -243,15 +249,17 @@ export const BottomNav: React.FC = () => {
           const showCount = item.id === 'revisit' && dueCount > 0;
 
           return (
-            <button
+            <motion.button
               key={item.id}
               id={`nav-tab-${item.id}`}
               type="button"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               onClick={(e) => handleSelect(item.id, idx, e.currentTarget)}
               aria-label={item.label}
               aria-current={isActive ? 'page' : undefined}
               title={item.label}
-              className="sakuga-pressable relative z-10 flex flex-col items-center justify-center gap-0.5 min-h-[44px] min-w-[44px] rounded-full cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30"
+              className="relative z-10 flex flex-col items-center justify-center gap-0.5 min-h-[44px] min-w-[44px] rounded-full cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30"
             >
               <div className="relative flex items-center justify-center">
                 <Icon
@@ -265,31 +273,37 @@ export const BottomNav: React.FC = () => {
                   </span>
                 )}
               </div>
-              <span
+              <motion.span
                 aria-hidden="true"
-                className={`h-[2px] rounded-full transition-all duration-200 ${
-                  isActive ? 'w-3.5 bg-[#181715] opacity-100' : 'w-0 bg-transparent opacity-0'
-                }`}
+                initial={false}
+                animate={{
+                  scaleX: isActive ? 1 : 0,
+                  opacity: isActive ? 1 : 0,
+                }}
+                transition={prefersReduced ? { duration: 0 } : IOS_BOUNCE_SPRING}
+                className="w-3.5 h-[2px] rounded-full bg-[#181715] origin-center"
               />
-            </button>
+            </motion.button>
           );
         })}
       </nav>
 
       {/* Detached Dark Circular Quick-Add FAB */}
-      <button
+      <motion.button
         id="mobile-quick-add-fab"
         type="button"
+        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+        transition={IOS_TAP_SPRING}
         onClick={(e) => {
           emitButtonBurstVfx(e.currentTarget);
           quickAdd.trigger();
         }}
         aria-label={quickAdd.label}
         title={quickAdd.label}
-        className="pointer-events-auto w-[54px] h-[54px] rounded-full bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] active:scale-95 shadow-[0_10px_24px_-6px_rgba(24,23,21,0.34)] flex items-center justify-center flex-shrink-0 transition-transform cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EF]"
+        className="pointer-events-auto w-[54px] h-[54px] rounded-full bg-[#181715] text-[#FFFDF9] hover:bg-[#2E2C28] shadow-[0_10px_24px_-6px_rgba(24,23,21,0.34)] flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-[#F6F4EF]"
       >
         <Plus size={22} strokeWidth={2.3} />
-      </button>
+      </motion.button>
     </div>
   );
 };

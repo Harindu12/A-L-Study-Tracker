@@ -1,11 +1,18 @@
 import React, { useState, useEffect } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Subject } from '../../types';
 import { useStore } from '../../store';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import { useNavigation } from '../../navigation';
 import { useSakugaFeedback } from '../../sakugaFeedback';
 import { AppButton, AppInput, AppProgressBar } from '../ui/Controls';
-import { SpringModal, RollingNumber, RollingRatio } from '../ui/MotionPrimitives';
+import {
+  IOS_TAP_SPRING,
+  RollingNumber,
+  RollingRatio,
+  SpringModal,
+  StaggerItem,
+} from '../ui/MotionPrimitives';
 import { LessonCardItem } from './LessonCardItem';
 import { calculateSubjectMetrics } from '../../utils/subjectMetrics';
 import { getSubjectColorById } from '../../utils/colors';
@@ -22,6 +29,7 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
   onAdd,
 }) => {
   const [name, setName] = useState('');
+  const prefersReduced = useReducedMotion();
 
   useEffect(() => {
     if (isOpen) {
@@ -44,14 +52,16 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
     >
       <div className="flex justify-between items-center mb-4">
         <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Add Lesson</h3>
-        <button
+        <motion.button
           type="button"
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           onClick={onClose}
           className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
           aria-label="Close"
         >
           <X size={18} />
-        </button>
+        </motion.button>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -90,6 +100,7 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
   const { subjects, lessons, addLesson } = useStore();
   const { activeOverlay, openOverlay, closeOverlay } = useNavigation();
   const { playUiSound, triggerHaptic, showToast } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const [expandedLessonIds, setExpandedLessonIds] = useState<Record<string, boolean>>({});
 
@@ -114,22 +125,24 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
   };
 
   return (
-    <div className="flex flex-col gap-5 animate-in fade-in duration-150">
+    <div className="flex flex-col gap-5">
       {/* Desktop Header Bar (Mobile uses App.tsx sticky bar with back arrow) */}
       <div className="hidden md:flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={() => {
               playUiSound('tab');
               triggerHaptic('light');
               onBack();
             }}
-            className="sakuga-pressable min-h-[38px] inline-flex items-center gap-1.5 text-xs font-sans font-semibold text-[#181715] hover:bg-[#EDEAE2] py-2 px-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] transition-colors cursor-pointer whitespace-nowrap"
+            className="min-h-[38px] inline-flex items-center gap-1.5 text-xs font-sans font-semibold text-[#181715] hover:bg-[#EDEAE2] py-2 px-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] transition-colors cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft size={15} strokeWidth={2.2} />
             <span>Curriculum</span>
-          </button>
+          </motion.button>
           <div className="flex items-center gap-2.5 min-w-0">
             <span
               className="w-3 h-3 rounded-[4px] flex-shrink-0"
@@ -201,13 +214,14 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
             </p>
           </div>
         ) : (
-          subjectLessons.map((lesson) => (
-            <LessonCardItem
-              key={lesson.id}
-              lesson={lesson}
-              isExpanded={!!expandedLessonIds[lesson.id]}
-              onToggleExpand={() => toggleExpandLesson(lesson.id)}
-            />
+          subjectLessons.map((lesson, idx) => (
+            <StaggerItem key={lesson.id} index={idx}>
+              <LessonCardItem
+                lesson={lesson}
+                isExpanded={!!expandedLessonIds[lesson.id]}
+                onToggleExpand={() => toggleExpandLesson(lesson.id)}
+              />
+            </StaggerItem>
           ))
         )}
       </div>

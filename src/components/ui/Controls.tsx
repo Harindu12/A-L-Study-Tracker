@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Check } from 'lucide-react';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+import { IOS_BOUNCE_SPRING, IOS_TAP_SPRING } from './MotionPrimitives';
 
 /* ─────────────────────────── AppButton ─────────────────────────── */
 
@@ -28,13 +30,15 @@ export const AppButton: React.FC<AppButtonProps> = ({
   fullWidth = false,
 }) => {
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const isDanger = variant === 'danger' || className.includes('sk-danger');
   const isFull = fullWidth || className.includes('sk-full');
   const isHeader = className.includes('sk-header');
+  const isLarge = className.includes('sk-lg');
 
   const cleanedClass = className
-    .replace(/\bsk-(compact|header|full|primary-solid|danger)\b/g, '')
+    .replace(/\bsk-(compact|header|full|primary-solid|danger|lg)\b/g, '')
     .trim();
 
   const variantClasses = isDanger
@@ -45,26 +49,30 @@ export const AppButton: React.FC<AppButtonProps> = ({
 
   const sizeClasses = isHeader
     ? 'px-3 py-1.5 text-[12.5px] min-h-[34px]'
+    : isLarge
+    ? 'px-4 py-3 text-[14.5px] min-h-[48px]'
     : 'px-3.5 py-2 text-[13px] min-h-[38px]';
 
   return (
-    <button
+    <motion.button
       type={type}
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      whileTap={disabled || prefersReduced ? undefined : { scale: 0.96 }}
+      transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
       onClick={(e) => {
         if (disabled) return;
         playUiSound('tap');
         triggerHaptic('tap');
         onClick?.(e);
       }}
-      className={`sakuga-pressable inline-flex items-center justify-center gap-1.5 rounded-xl font-sans font-semibold tracking-tight transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 disabled:opacity-45 disabled:cursor-not-allowed ${
+      className={`inline-flex items-center justify-center gap-1.5 rounded-xl font-sans font-semibold tracking-tight transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 disabled:opacity-45 disabled:cursor-not-allowed ${
         isFull ? 'w-full' : ''
       } ${sizeClasses} ${variantClasses} ${cleanedClass}`}
     >
       {children}
-    </button>
+    </motion.button>
   );
 };
 
@@ -91,12 +99,15 @@ export const AppCheckbox: React.FC<AppCheckboxProps> = ({
   className = '',
   stopPropagation = false,
 }) => {
+  const prefersReduced = useReducedMotion();
+  const hasInteractedRef = useRef(false);
   const isRow = className.includes('sk-row');
   const cleanedClass = className.replace(/\bsk-(compact|row)\b/g, '').trim();
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (stopPropagation) e.stopPropagation();
     if (disabled) return;
+    hasInteractedRef.current = true;
     onChange(!checked, e.currentTarget);
   };
 
@@ -104,23 +115,36 @@ export const AppCheckbox: React.FC<AppCheckboxProps> = ({
     if (stopPropagation) e.stopPropagation();
   };
 
+  const bounceAnimation =
+    !prefersReduced && hasInteractedRef.current
+      ? { scale: checked ? [0.82, 1.2, 1] : [0.95, 0.88, 1] }
+      : { scale: 1 };
+
   if (!children) {
     return (
-      <button
+      <motion.button
         type="button"
         role="checkbox"
         aria-checked={checked}
         aria-label={ariaLabel}
         title={title}
         disabled={disabled}
+        whileTap={disabled || prefersReduced ? undefined : { scale: 0.94 }}
+        transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
         onClick={handleClick}
         onPointerDown={handlePointerDown}
-        className={`sakuga-pressable inline-flex items-center justify-center ${
+        className={`inline-flex items-center justify-center ${
           isRow ? 'w-8 h-8' : 'w-7 h-7'
         } rounded-lg cursor-pointer select-none flex-shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 disabled:opacity-45 disabled:cursor-not-allowed ${cleanedClass}`}
       >
-        <span
+        <motion.span
           aria-hidden="true"
+          animate={bounceAnimation}
+          transition={
+            prefersReduced
+              ? { duration: 0 }
+              : { duration: 0.28, ease: [0.22, 1.4, 0.36, 1] }
+          }
           className={`w-[21px] h-[21px] rounded-[6px] border-[1.75px] flex items-center justify-center transition-colors duration-150 ${
             checked
               ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9]'
@@ -128,25 +152,33 @@ export const AppCheckbox: React.FC<AppCheckboxProps> = ({
           }`}
         >
           {checked && <Check size={13} strokeWidth={2.9} />}
-        </span>
-      </button>
+        </motion.span>
+      </motion.button>
     );
   }
 
   return (
-    <button
+    <motion.button
       type="button"
       role="checkbox"
       aria-checked={checked}
       aria-label={ariaLabel}
       title={title}
       disabled={disabled}
+      whileTap={disabled || prefersReduced ? undefined : { scale: 0.96 }}
+      transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
       onClick={handleClick}
       onPointerDown={handlePointerDown}
-      className={`sakuga-pressable inline-flex items-center gap-2 text-[12.5px] font-sans font-semibold text-[#181715] cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 rounded-lg py-1 disabled:opacity-45 disabled:cursor-not-allowed ${cleanedClass}`}
+      className={`inline-flex items-center gap-2 text-[12.5px] font-sans font-semibold text-[#181715] cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 rounded-lg py-1 disabled:opacity-45 disabled:cursor-not-allowed ${cleanedClass}`}
     >
-      <span
+      <motion.span
         aria-hidden="true"
+        animate={bounceAnimation}
+        transition={
+          prefersReduced
+            ? { duration: 0 }
+            : { duration: 0.28, ease: [0.22, 1.4, 0.36, 1] }
+        }
         className={`w-[19px] h-[19px] rounded-[6px] border-[1.75px] flex items-center justify-center flex-shrink-0 transition-colors duration-150 ${
           checked
             ? 'bg-[#16A34A] border-[#16A34A] text-[#FFFDF9]'
@@ -154,9 +186,9 @@ export const AppCheckbox: React.FC<AppCheckboxProps> = ({
         }`}
       >
         {checked && <Check size={12} strokeWidth={2.9} />}
-      </span>
+      </motion.span>
       <span>{children}</span>
-    </button>
+    </motion.button>
   );
 };
 
@@ -185,6 +217,7 @@ export const AppRadioGroup: React.FC<AppRadioGroupProps> = ({
   className = '',
 }) => {
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
   const cleanedClass = className.replace(/\bsk-inline\b/g, '').trim();
 
   return (
@@ -196,19 +229,21 @@ export const AppRadioGroup: React.FC<AppRadioGroupProps> = ({
       {options.map((opt) => {
         const isSelected = opt.value === value;
         return (
-          <button
+          <motion.button
             key={opt.value}
             type="button"
             role="radio"
             aria-checked={isSelected}
             disabled={disabled}
+            whileTap={disabled || prefersReduced ? undefined : { scale: 0.96 }}
+            transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
             onClick={() => {
               if (disabled || isSelected) return;
               playUiSound('snap');
               triggerHaptic('tap');
               onChange(opt.value);
             }}
-            className={`sakuga-pressable min-h-[38px] px-2.5 py-2 rounded-xl border text-[12.5px] font-sans font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 disabled:opacity-45 disabled:cursor-not-allowed ${
+            className={`min-h-[38px] px-2.5 py-2 rounded-xl border text-[12.5px] font-sans font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 disabled:opacity-45 disabled:cursor-not-allowed ${
               isSelected
                 ? 'bg-[#181715] border-[#181715] text-[#FFFDF9] shadow-[0_1px_2px_rgba(24,23,21,0.12)]'
                 : 'bg-[#F6F4EF] border-[#E4E0D8] text-[#57534E] hover:border-[#C8C3B8] hover:text-[#181715]'
@@ -221,7 +256,7 @@ export const AppRadioGroup: React.FC<AppRadioGroupProps> = ({
               }`}
             />
             <span className="truncate">{opt.label}</span>
-          </button>
+          </motion.button>
         );
       })}
     </div>
@@ -302,6 +337,7 @@ export const AppProgressBar: React.FC<AppProgressBarProps> = ({
   const initializedRef = useRef(false);
   const prevPctRef = useRef(clamped);
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   useEffect(() => {
     if (!initializedRef.current) {
@@ -328,12 +364,16 @@ export const AppProgressBar: React.FC<AppProgressBarProps> = ({
       className={`w-full ${className}`}
     >
       <div className="w-full h-1.5 rounded-full bg-[#E4E0D8] overflow-hidden">
-        <div
-          className="h-full rounded-full transition-[width] duration-300 ease-out"
-          style={{
-            width: `${clamped}%`,
-            backgroundColor: fillColor,
-          }}
+        <motion.div
+          className="w-full h-full rounded-full origin-left"
+          initial={false}
+          animate={{ scaleX: clamped / 100 }}
+          transition={
+            prefersReduced
+              ? { duration: 0 }
+              : { type: 'spring', stiffness: 280, damping: 30 }
+          }
+          style={{ backgroundColor: fillColor }}
         />
       </div>
     </div>
@@ -365,6 +405,7 @@ export function AppSegmentedControl<T extends string>({
   fullWidth = false,
 }: AppSegmentedControlProps<T>) {
   const { emitTabLandingVfx } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   return (
     <div
@@ -377,11 +418,13 @@ export function AppSegmentedControl<T extends string>({
       {options.map((opt) => {
         const isActive = opt.id === value;
         return (
-          <button
+          <motion.button
             key={opt.id}
             type="button"
             role="tab"
             aria-selected={isActive}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
             onClick={(e) => {
               if (!isActive) {
                 emitTabLandingVfx(e.currentTarget, 0);
@@ -390,14 +433,14 @@ export function AppSegmentedControl<T extends string>({
             }}
             className={`${
               fullWidth ? 'flex-1' : ''
-            } px-2 sm:px-3 h-[30px] rounded-[11px] text-[11.5px] sm:text-[12px] font-sans inline-flex items-center justify-center transition-all cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 ${
+            } px-2 sm:px-3 h-[30px] rounded-[11px] text-[11.5px] sm:text-[12px] font-sans inline-flex items-center justify-center transition-colors cursor-pointer select-none whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-[#181715]/30 ${
               isActive
                 ? 'bg-[#FFFDF9] text-[#181715] font-semibold shadow-[0_1px_2px_rgba(24,23,21,0.08)]'
                 : 'text-[#6B655D] font-medium hover:text-[#181715]'
             }`}
           >
             {opt.label}
-          </button>
+          </motion.button>
         );
       })}
     </div>
@@ -420,6 +463,7 @@ export const AppSwitch: React.FC<AppSwitchProps> = ({
   accentColor = '#16A34A',
 }) => {
   const { emitToggleSplashVfx } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -428,22 +472,25 @@ export const AppSwitch: React.FC<AppSwitchProps> = ({
   };
 
   return (
-    <button
+    <motion.button
       type="button"
       role="switch"
       aria-checked={checked}
       aria-label={ariaLabel}
+      whileTap={prefersReduced ? undefined : { scale: 0.95 }}
+      transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
       onClick={handleClick}
       style={{
         backgroundColor: checked ? accentColor : '#E4E0D8',
       }}
       className="relative w-11 h-6 rounded-full p-0.5 transition-colors duration-200 cursor-pointer flex-shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
     >
-      <span
-        className={`block w-5 h-5 rounded-full bg-[#FFFDF9] shadow-[0_1px_2px_rgba(24,23,21,0.2)] transition-transform duration-200 ${
-          checked ? 'translate-x-5' : 'translate-x-0'
-        }`}
+      <motion.span
+        initial={false}
+        animate={{ x: checked ? 20 : 0 }}
+        transition={prefersReduced ? { duration: 0 } : IOS_BOUNCE_SPRING}
+        className="block w-5 h-5 rounded-full bg-[#FFFDF9] shadow-[0_1px_2px_rgba(24,23,21,0.2)]"
       />
-    </button>
+    </motion.button>
   );
 };

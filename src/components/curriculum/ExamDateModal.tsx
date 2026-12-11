@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Calendar, X } from 'lucide-react';
 import { AppButton } from '../ui/Controls';
-import { SpringModal } from '../ui/MotionPrimitives';
+import { SpringModal, IOS_TAP_SPRING } from '../ui/MotionPrimitives';
 
 interface ExamDateModalProps {
   currentDate?: string;
@@ -16,6 +17,7 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const prefersReduced = useReducedMotion();
   const [date, setDate] = useState(currentDate || '');
 
   useEffect(() => {
@@ -44,14 +46,16 @@ export const ExamDateModal: React.FC<ExamDateModalProps> = ({
             Target Exam Date
           </h3>
         </div>
-        <button
+        <motion.button
           type="button"
           onClick={onClose}
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
           aria-label="Close"
         >
           <X size={18} />
-        </button>
+        </motion.button>
       </div>
 
       <p className="text-xs font-sans text-[#78716C] mb-4 leading-relaxed">

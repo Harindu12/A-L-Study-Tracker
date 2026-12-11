@@ -2,8 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Lesson, LessonPart, StudySheetSourceMode } from '../../types';
 import { useStore } from '../../store';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+import { motion, useReducedMotion } from 'motion/react';
 import { AppButton } from '../ui/Controls';
-import { SpringModal } from '../ui/MotionPrimitives';
+import { SpringModal, IOS_TAP_SPRING, IOS_BOUNCE_SPRING } from '../ui/MotionPrimitives';
 import {
   RefreshCw,
   Flag,
@@ -177,6 +178,7 @@ export const RevisitStudyBrief: React.FC<RevisitStudyBriefProps> = ({ lesson, ac
     updateLessonNotes,
     revisitLanguage,
   } = useStore();
+  const prefersReduced = useReducedMotion();
   const { showToast, playUiSound, triggerHaptic } = useSakugaFeedback();
   const isSinhala = revisitLanguage !== 'en';
 
@@ -593,24 +595,34 @@ export const RevisitStudyBrief: React.FC<RevisitStudyBriefProps> = ({ lesson, ac
                   </div>
 
                   {/* Weak-Part Focus Flag Toggle */}
-                  <button
+                  <motion.button
                     type="button"
                     onClick={() => {
                       const nextFlag = togglePartFocusFlag(lesson.id, part.id);
                       playUiSound(nextFlag ? 'toggleOn' : 'toggleOff');
                       triggerHaptic('tap');
                     }}
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
                     aria-pressed={isFlagged}
-                    className={`sakuga-pressable min-h-[34px] px-2.5 py-1 rounded-lg border text-[11.5px] font-sans font-semibold inline-flex items-center gap-1.5 transition-colors flex-shrink-0 cursor-pointer ${
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11.5px] font-sans font-semibold inline-flex items-center gap-1.5 transition-colors flex-shrink-0 cursor-pointer ${
                       isFlagged
                         ? 'bg-[#181715] border-[#181715] text-[#FFFDF9]'
                         : 'bg-[#FFFDF9] border-[#E4E0D8] text-[#57534E] hover:border-[#181715] hover:text-[#181715]'
                     }`}
                     title={isFlagged ? 'Remove focus flag' : 'Flag this part to focus more during revisits'}
                   >
-                    <Flag size={11.5} className={isFlagged ? 'fill-current' : ''} />
+                    <motion.span
+                      key={isFlagged ? 'flagged' : 'unflagged'}
+                      initial={prefersReduced ? false : { scale: 0.78 }}
+                      animate={{ scale: 1 }}
+                      transition={prefersReduced ? { duration: 0 } : IOS_BOUNCE_SPRING}
+                      className="inline-flex items-center"
+                    >
+                      <Flag size={11.5} className={isFlagged ? 'fill-current' : ''} />
+                    </motion.span>
                     <span>{isFlagged ? 'Focused' : 'Focus'}</span>
-                  </button>
+                  </motion.button>
                 </div>
 
                 {/* Part AI Content */}
@@ -676,14 +688,16 @@ export const RevisitStudyBrief: React.FC<RevisitStudyBriefProps> = ({ lesson, ac
                         : 'No AI study notes generated for this part yet.'}
                     </span>
                     {!isAnalyzing && (
-                      <button
+                      <motion.button
                         type="button"
                         onClick={() => handleOpenContextModal(part)}
-                        className="sakuga-pressable min-h-[32px] px-2.5 py-1 rounded-lg border border-[#D6D1C7] bg-[#FFFDF9] hover:border-[#181715] text-[11.5px] font-sans font-semibold text-[#181715] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#D6D1C7] bg-[#FFFDF9] hover:border-[#181715] text-[11.5px] font-sans font-semibold text-[#181715] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                       >
                         <FileText size={11.5} />
                         <span>Add Notes / Transcript</span>
-                      </button>
+                      </motion.button>
                     )}
                   </div>
                 )}
@@ -715,16 +729,18 @@ export const RevisitStudyBrief: React.FC<RevisitStudyBriefProps> = ({ lesson, ac
                   {lesson.name} · {modalContextPart.name}
                 </p>
               </div>
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   if (!isSavingContext) setContextPart(null);
                 }}
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
                 aria-label="Close"
               >
                 <X size={18} />
-              </button>
+              </motion.button>
             </div>
 
             <form onSubmit={handleSaveAndAnalyzePart} className="flex flex-col gap-3.5">

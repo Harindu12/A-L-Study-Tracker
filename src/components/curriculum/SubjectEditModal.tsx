@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Subject } from '../../types';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+import { motion, useReducedMotion } from 'motion/react';
 import { AppButton, AppInput } from '../ui/Controls';
-import { SpringModal } from '../ui/MotionPrimitives';
+import { SpringModal, IOS_TAP_SPRING } from '../ui/MotionPrimitives';
 import { Pencil, X, Trash2, AlertTriangle } from 'lucide-react';
 
 interface AddSubjectModalProps {
@@ -16,6 +17,7 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
   onClose,
   onAdd,
 }) => {
+  const prefersReduced = useReducedMotion();
   const [name, setName] = useState('');
 
   useEffect(() => {
@@ -39,14 +41,16 @@ export const AddSubjectModal: React.FC<AddSubjectModalProps> = ({
     >
       <div className="flex justify-between items-center mb-4">
         <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Add Subject</h3>
-        <button
+        <motion.button
           type="button"
           onClick={onClose}
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
           aria-label="Close"
         >
           <X size={18} />
-        </button>
+        </motion.button>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
@@ -91,6 +95,7 @@ export const SubjectActionSheetModal: React.FC<SubjectActionSheetModalProps> = (
   onEdit,
   onDelete,
 }) => {
+  const prefersReduced = useReducedMotion();
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
   const lastSubjectRef = useRef<Subject | null>(subject);
   if (subject) lastSubjectRef.current = subject;
@@ -116,25 +121,29 @@ export const SubjectActionSheetModal: React.FC<SubjectActionSheetModalProps> = (
                 <p className="text-xs font-sans text-[#78716C] m-0">Subject options</p>
               </div>
             </div>
-            <button
+            <motion.button
               type="button"
               onClick={onClose}
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
               aria-label="Close"
             >
               <X size={18} />
-            </button>
+            </motion.button>
           </div>
 
           <div className="flex flex-col gap-2 my-2">
-            <button
+            <motion.button
               type="button"
               onClick={() => {
                 playUiSound('tap');
                 triggerHaptic('light');
                 onEdit(activeSubject);
               }}
-              className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] text-left transition-colors cursor-pointer group"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
+              className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] text-left transition-colors cursor-pointer group"
             >
               <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
                 <Pencil size={17} />
@@ -143,16 +152,18 @@ export const SubjectActionSheetModal: React.FC<SubjectActionSheetModalProps> = (
                 <div className="font-sans font-bold text-sm text-[#181715]">Edit Subject</div>
                 <div className="text-xs font-sans text-[#78716C]">Update subject name</div>
               </div>
-            </button>
+            </motion.button>
 
-            <button
+            <motion.button
               type="button"
               onClick={() => {
                 playUiSound('tap');
                 triggerHaptic('light');
                 onDelete(activeSubject);
               }}
-              className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/60 text-left transition-colors cursor-pointer group"
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
+              className="w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/60 text-left transition-colors cursor-pointer group"
             >
               <div className="w-9 h-9 rounded-xl bg-red-50 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-white transition-colors">
                 <Trash2 size={17} />
@@ -163,17 +174,19 @@ export const SubjectActionSheetModal: React.FC<SubjectActionSheetModalProps> = (
                   Remove subject, lessons, and revisits
                 </div>
               </div>
-            </button>
+            </motion.button>
           </div>
 
           <div className="mt-3 pt-2 border-t border-[#EFECE6]">
-            <button
+            <motion.button
               type="button"
               onClick={onClose}
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
             >
               Cancel
-            </button>
+            </motion.button>
           </div>
         </>
       )}
@@ -194,6 +207,7 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
   onClose,
   onSave,
 }) => {
+  const prefersReduced = useReducedMotion();
   const [name, setName] = useState('');
 
   useEffect(() => {
@@ -217,14 +231,16 @@ export const SubjectEditModal: React.FC<SubjectEditModalProps> = ({
     >
       <div className="flex justify-between items-center mb-4">
         <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Subject</h3>
-        <button
+        <motion.button
           type="button"
           onClick={onClose}
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
           aria-label="Close"
         >
           <X size={18} />
-        </button>
+        </motion.button>
       </div>
 
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">

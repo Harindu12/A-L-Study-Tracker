@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 
 export interface BarChartData {
   label: string;
@@ -10,6 +11,7 @@ interface BarChartProps {
 }
 
 export const BarChart: React.FC<BarChartProps> = ({ data }) => {
+  const prefersReduced = useReducedMotion();
   const max = Math.max(...data.map(d => d.value), 1); // Avoid division by zero
   
   return (
@@ -24,12 +26,19 @@ export const BarChart: React.FC<BarChartProps> = ({ data }) => {
               {/* Background track */}
               <div className="absolute bottom-0 w-3/4 max-w-[20px] bg-[#E5E5E5] rounded-md h-full"></div>
               {/* Active bar */}
-              <div 
-                className={`w-3/4 max-w-[20px] rounded-md z-10 transition-all duration-300 ease-out ${
+              <motion.div
+                initial={prefersReduced ? false : { scaleY: 0 }}
+                animate={{ scaleY: 1 }}
+                transition={
+                  prefersReduced
+                    ? { duration: 0 }
+                    : { type: 'spring', stiffness: 280, damping: 26, delay: i < 8 ? i * 0.03 : 0 }
+                }
+                className={`w-3/4 max-w-[20px] rounded-md z-10 origin-bottom ${
                   isActive ? 'bg-[#111111]' : 'bg-transparent'
                 }`}
                 style={{ height: `${heightPct}%`, minHeight: isActive ? '6px' : '0' }}
-              ></div>
+              />
               
               {/* Tooltip on hover */}
               {isActive && (

@@ -10,8 +10,16 @@ import {
   AppSegmentedControl,
   AppSwitch,
 } from './ui/Controls';
-import { SpringModal, SmoothAccordion, RollingNumber } from './ui/MotionPrimitives';
+import { motion, useReducedMotion } from 'motion/react';
+import {
+  SpringModal,
+  SmoothAccordion,
+  RollingNumber,
+  StaggerItem,
+  IOS_TAP_SPRING,
+} from './ui/MotionPrimitives';
 import { CrispPhotoBackdrop } from './ui/CrispPhotoBackdrop';
+import { AddTaskComposer } from './AddTaskComposer';
 import { DailyEntry, DailySubjectLog, HourBlock, LessonPart } from '../types';
 import { todayStr, uid, addDays } from '../utils';
 import {
@@ -25,6 +33,15 @@ import {
   calculateStudyStreak,
 } from '../utils/duration';
 import { isYouTubeUrl, fetchYouTubeVideoDuration } from '../utils/youtube';
+import {
+  WEEKDAY_OPTIONS,
+  REPEATING_CATEGORIES,
+  getWeekdayFromDateStr,
+  getMergedHourBlocksForDate,
+  hasRecurringBlocksForDate,
+  materializeRecurringBlock,
+  formatWeekdaysShort,
+} from '../utils/recurring';
 import {
   Plus,
   Check,
@@ -59,13 +76,14 @@ import {
   VolumeX,
   SlidersHorizontal,
   Smartphone,
+  Repeat,
 } from 'lucide-react';
 
 interface CalendarTabProps {
   onNavigateToRevisit?: () => void;
 }
 
-const GENERAL_CATEGORIES = ['Study Block', 'Revision', 'Past Paper', 'Tuition', 'Notes', 'Break'] as const;
+const GENERAL_CATEGORIES = ['Study Block', 'Class', 'Revision', 'Past Paper', 'Tuition', 'Notes', 'Break'] as const;
 
 function isValidHttpUrl(raw?: string): boolean {
   if (!raw || !raw.trim()) return false;
@@ -228,6 +246,8 @@ interface AgendaTask {
   partId?: string;
   isBreak?: boolean;
   videoLink?: string;
+  recurringId?: string;
+  isVirtualRecurring?: boolean;
 }
 
 function useLongPressTask(
@@ -336,6 +356,7 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
   onToggle,
   onLongPress,
 }) => {
+  const prefersReduced = useReducedMotion();
   const isBreak = !!task.isBreak;
   const interactionProps = useLongPressTask(
     task,
@@ -345,8 +366,10 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
   const isWatched = task.done;
 
   return (
-    <div
+    <motion.div
       {...interactionProps}
+      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+      transition={IOS_TAP_SPRING}
       title={isBreak ? 'Tap to edit or delete' : 'Tap to toggle · Hold or use menu to edit or delete'}
       className={`group px-4 sm:px-5 py-3 transition-colors cursor-pointer flex items-start gap-3 select-none ${
         isWatched ? 'bg-[#F6F4EF]/70 hover:bg-[#F6F4EF]' : 'bg-[#FFFDF9] hover:bg-[#F6F4EF]/55'
@@ -393,18 +416,21 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
                 {task.timeRangeLabel}
               </span>
             )}
-            <button
+            <motion.button
               type="button"
+              onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 onLongPress(task);
               }}
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
               aria-label={`Task options for ${task.title}`}
               title="Edit or delete"
               className="w-8 h-8 -mr-1.5 -my-1 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
             >
               <MoreHorizontal size={16} />
-            </button>
+            </motion.button>
           </div>
         </div>
 
@@ -439,9 +465,18 @@ const AgendaTaskRow: React.FC<AgendaTaskRowProps> = ({
               <span>{task.duration}</span>
             </>
           )}
+          {task.recurringId && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-0.5 whitespace-nowrap">
+                <Repeat size={10.5} strokeWidth={2.2} aria-hidden="true" />
+                <span>Weekly</span>
+              </span>
+            </>
+          )}
         </div>
       </div>
-    </div>
+    </motion.div>
   );
 };
 
@@ -488,6 +523,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   onOpenMenu,
   onGripPointerDown,
 }) => {
+  const prefersReduced = useReducedMotion();
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
   const isWatched = task.done;
 
@@ -544,7 +580,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
   };
 
   return (
-    <div
+    <motion.div
       role="button"
       tabIndex={0}
       aria-expanded={!isBreak && onToggleExpand ? expanded : undefined}
@@ -559,6 +595,12 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           handleCardActivate();
         }
       }}
+      animate={{
+        scale: isDragging ? 1.015 : 1,
+        y: !isDragging && previewShiftPx !== 0 ? previewShiftPx : 0,
+      }}
+      whileTap={prefersReduced || isDragging ? undefined : { scale: 0.96 }}
+      transition={prefersReduced ? { duration: 0 } : IOS_TAP_SPRING}
       title={isBreak ? 'Drag grip to reorder · Tap for options' : 'Drag grip to reorder · Tap to expand notes · Chevron for options'}
       style={{
         top: `${topPx}px`,
@@ -567,15 +609,8 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           : { height: `${heightPx}px` }),
         left: '0%',
         width: '100%',
-        transform: isDragging
-          ? 'scale(1.015)'
-          : previewShiftPx !== 0
-          ? `translateY(${previewShiftPx}px)`
-          : undefined,
         zIndex: isDragging ? 40 : expanded ? 35 : isSwapTarget || isSnapTarget ? 20 : 10,
-        transition: isDragging
-          ? 'box-shadow 150ms ease, border-color 150ms ease'
-          : 'transform 160ms cubic-bezier(0.16, 1, 0.3, 1), top 160ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease',
+        transition: 'box-shadow 150ms ease, background-color 150ms ease, border-color 150ms ease',
         ...cardSurfaceStyle,
       }}
       className={`absolute ${expanded ? 'rounded-2xl' : 'rounded-xl'} border px-2 sm:px-3 ${
@@ -675,6 +710,13 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
               {task.duration && (
                 <span className="text-[#6D6B62] tabular-nums whitespace-nowrap flex-shrink-0">
                   · {task.duration}
+                </span>
+              )}
+              {task.recurringId && (
+                <span className="text-[#6D6B62] inline-flex items-center gap-0.5 whitespace-nowrap flex-shrink-0">
+                  <span aria-hidden="true">·</span>
+                  <Repeat size={10} strokeWidth={2.2} aria-hidden="true" />
+                  <span>Weekly</span>
                 </span>
               )}
             </div>
@@ -794,7 +836,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
             viewBox="0 0 18 18"
             fill="none"
             aria-hidden="true"
-            className="opacity-70 group-hover/handle:opacity-100 group-active/handle:scale-95 transition-all duration-150 origin-bottom-right"
+            className="opacity-70 group-hover/handle:opacity-100 group-active/handle:scale-95 transition-[transform,opacity] duration-150 origin-bottom-right"
           >
             <path
               d="M 14.5 7 A 7.5 7.5 0 0 1 7 14.5"
@@ -805,7 +847,7 @@ const TimelineTaskCard: React.FC<TimelineTaskCardProps> = ({
           </svg>
         </a>
       )}
-    </div>
+    </motion.div>
   );
 };
 
@@ -1482,8 +1524,12 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
 export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit }) => {
   const {
     dailyEntries,
+    recurringBlocks,
     saveDailyEntry,
     updateDailyEntry,
+    addRecurringBlock,
+    updateRecurringBlock,
+    deleteRecurringBlock,
     subjects,
     lessons,
     revisits,
@@ -1504,6 +1550,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     showToast,
   } = useSakugaFeedback();
 
+  const prefersReduced = useReducedMotion();
   const today = todayStr();
   const [selectedDate, setSelectedDate] = useState<string>(today);
   const [filterMode, setFilterMode] = useState<'today' | 'tomorrow' | 'all' | 'custom'>('today');
@@ -1603,6 +1650,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       if (dayEntry.hours && dayEntry.hours.length > 0) return true;
       if (dayEntry.subjects && dayEntry.subjects.length > 0) return true;
     }
+    if (hasRecurringBlocksForDate(dateStr, recurringBlocks)) return true;
     if (revisits && revisits.some((r) => r.date === dateStr)) return true;
     return false;
   };
@@ -1670,7 +1718,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     }
 
     return cells;
-  }, [viewingYear, viewingMonth, selectedDate, today, dailyEntries, revisits]);
+  }, [viewingYear, viewingMonth, selectedDate, today, dailyEntries, recurringBlocks, revisits]);
 
   const handleSelectCalendarDate = (dateStr: string) => {
     playUiSound('tab');
@@ -1727,11 +1775,18 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   }, []);
 
   // Add modal state
-  const [addMode, setAddMode] = useState<'task' | 'subject'>('task');
+  const [addMode, setAddMode] = useState<'task' | 'subject' | 'repeating'>('task');
+  const [addTargetDate, setAddTargetDate] = useState<string>(today);
+  const manualAddTimeRef = useRef(false);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [newTaskDetail, setNewTaskDetail] = useState('');
   const [newTaskSubjectId, setNewTaskSubjectId] = useState('');
   const [newTaskCategory, setNewTaskCategory] = useState<string>('Study Block');
+  const [newRepeatCategory, setNewRepeatCategory] = useState<string>('Class');
+  const [newRepeatDays, setNewRepeatDays] = useState<number[]>(() => [
+    getWeekdayFromDateStr(today),
+  ]);
+  const [newRepeatStartDate, setNewRepeatStartDate] = useState<string>(today);
   const [newTaskStartTime, setNewTaskStartTime] = useState(() =>
     getDefaultStartTimeForDate(today, today)
   );
@@ -1760,6 +1815,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   if (actionTask) lastActionTaskRef.current = actionTask;
   const modalActionTask = actionTask || lastActionTaskRef.current;
 
+  const [editScopePromptTask, setEditScopePromptTask] = useState<AgendaTask | null>(null);
+  const [editScope, setEditScope] = useState<'single' | 'series'>('single');
+  const [editRepeatDays, setEditRepeatDays] = useState<number[]>([]);
   const [editTaskTitle, setEditTaskTitle] = useState('');
   const [editTaskDetail, setEditTaskDetail] = useState('');
   const [editTaskSubjectId, setEditTaskSubjectId] = useState('');
@@ -1927,17 +1985,33 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     notes: '',
   };
 
-  // Prefill smart default start and end times whenever Add modal opens
+  // Prefill smart default start and end times whenever Add modal opens (without triggering keyboard)
   useEffect(() => {
     if (isAddModalOpen) {
+      if (
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+      ) {
+        document.activeElement.blur();
+      }
       const defaultStart = getDefaultStartTimeForDate(
         activeTargetDate,
         today,
         dailyEntries[activeTargetDate]
       );
+      setAddTargetDate(activeTargetDate);
+      manualAddTimeRef.current = false;
       setNewTaskStartTime(defaultStart);
-      setNewTaskEndTime(shiftHHMM(defaultStart, newTaskCategory === 'Break' ? 15 : 50));
+      setNewTaskEndTime(
+        shiftHHMM(
+          defaultStart,
+          addMode === 'repeating' ? 60 : newTaskCategory === 'Break' ? 15 : 50
+        )
+      );
       setNewSubjEndTime(shiftHHMM(defaultStart, 45));
+      setNewRepeatStartDate(activeTargetDate);
+      setNewRepeatDays([getWeekdayFromDateStr(activeTargetDate)]);
       manualEndOverrideRef.current = false;
 
       if (addMode === 'subject' && newLessonId && newPartId) {
@@ -1978,38 +2052,78 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     openOverlay('calendar-task-menu', task);
   };
 
-  const handleOpenEditModal = () => {
-    if (!actionTask) return;
+  const openEditModalWithScope = (task: AgendaTask, scope: 'single' | 'series') => {
     cancelPendingVideoLookup();
     manualEndOverrideRef.current = false;
+    setEditScope(scope);
 
-    const startVal = actionTask.startTime || getDefaultStartTimeForDate(actionTask.date, today);
+    const startVal = task.startTime || getDefaultStartTimeForDate(task.date, today);
 
-    if (actionTask.source === 'subject') {
-      const entry = dailyEntries[actionTask.date];
-      const log = (entry?.subjects || []).find((s) => s.id === actionTask.originalId);
-      const lessonObj = lessons.find((l) => l.id === (actionTask.lessonId || log?.lessonId));
-      const durMins = Math.max(1, parseDurationToMinutes(log?.duration || actionTask.duration) || 45);
-      setEditSubjId(actionTask.subjectId || log?.subjectId || '');
-      setEditLessonId(actionTask.lessonId || log?.lessonId || '');
-      setEditPartId(actionTask.partId || log?.partId || '');
-      setEditSubjStudied(actionTask.done);
+    if (task.source === 'subject') {
+      const entry = dailyEntries[task.date];
+      const log = (entry?.subjects || []).find((s) => s.id === task.originalId);
+      const lessonObj = lessons.find((l) => l.id === (task.lessonId || log?.lessonId));
+      const durMins = Math.max(1, parseDurationToMinutes(log?.duration || task.duration) || 45);
+      setEditSubjId(task.subjectId || log?.subjectId || '');
+      setEditLessonId(task.lessonId || log?.lessonId || '');
+      setEditPartId(task.partId || log?.partId || '');
+      setEditSubjStudied(task.done);
       setEditSubjConfidence(log?.confidence || lessonObj?.confidence || '');
       setEditStartTime(startVal);
       setEditEndTime(shiftHHMM(startVal, durMins));
-    } else if (actionTask.source === 'hour') {
-      const entry = dailyEntries[actionTask.date];
-      const hourBlock = (entry?.hours || []).find((h) => h.id === actionTask.originalId);
-      const durMins = Math.max(1, parseDurationToMinutes(actionTask.duration || hourBlock?.duration) || 50);
-      setEditTaskTitle(actionTask.title);
-      setEditTaskDetail(actionTask.detail || '');
-      setEditTaskSubjectId(hourBlock?.subjectId || actionTask.subjectId || '');
-      setEditTaskCategory(hourBlock?.category || actionTask.category || 'Study Block');
-      setEditStartTime(startVal);
-      setEditEndTime(shiftHHMM(startVal, durMins));
+    } else if (task.source === 'hour') {
+      const recurringRule =
+        task.recurringId ? recurringBlocks.find((r) => r.id === task.recurringId) : undefined;
+      if (scope === 'series' && recurringRule) {
+        let rTitle = recurringRule.task;
+        let rDetail = '';
+        const colonIdx = recurringRule.task.indexOf(':');
+        if (colonIdx > -1) {
+          rTitle = recurringRule.task.slice(0, colonIdx).trim();
+          rDetail = recurringRule.task.slice(colonIdx + 1).trim();
+        }
+        const rStart = recurringRule.startTime || startVal;
+        const rDurMins = Math.max(1, parseDurationToMinutes(recurringRule.duration) || 60);
+        setEditTaskTitle(rTitle);
+        setEditTaskDetail(rDetail);
+        setEditTaskSubjectId(recurringRule.subjectId || '');
+        setEditTaskCategory(recurringRule.category || 'Class');
+        setEditStartTime(rStart);
+        setEditEndTime(shiftHHMM(rStart, rDurMins));
+        setEditRepeatDays(
+          recurringRule.daysOfWeek.length > 0
+            ? [...recurringRule.daysOfWeek]
+            : [getWeekdayFromDateStr(task.date)]
+        );
+      } else {
+        const entry = dailyEntries[task.date];
+        const hourBlock = (entry?.hours || []).find((h) => h.id === task.originalId);
+        const durMins = Math.max(1, parseDurationToMinutes(task.duration || hourBlock?.duration) || 50);
+        setEditTaskTitle(task.title);
+        setEditTaskDetail(task.detail || '');
+        setEditTaskSubjectId(hourBlock?.subjectId || task.subjectId || '');
+        setEditTaskCategory(hourBlock?.category || task.category || 'Study Block');
+        setEditStartTime(startVal);
+        setEditEndTime(shiftHHMM(startVal, durMins));
+        setEditRepeatDays([]);
+      }
     }
 
-    openOverlay('calendar-task-edit', actionTask);
+    openOverlay('calendar-task-edit', task);
+  };
+
+  const handleOpenEditModal = () => {
+    if (!actionTask) return;
+    const hasRule =
+      Boolean(actionTask.recurringId) &&
+      recurringBlocks.some((r) => r.id === actionTask.recurringId);
+    if (hasRule) {
+      const taskToPrompt = actionTask;
+      closeOverlay();
+      setEditScopePromptTask(taskToPrompt);
+      return;
+    }
+    openEditModalWithScope(actionTask, 'single');
   };
 
   const handleSaveEditTask = (e: React.FormEvent) => {
@@ -2066,30 +2180,97 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       const fullTaskStr = editTaskDetail.trim()
         ? `${editTaskTitle.trim()}: ${editTaskDetail.trim()}`
         : editTaskTitle.trim();
-      const updatedHours = (baseEntry.hours || []).map((h) => {
-        if (h.id === actionTask.originalId) {
-          return {
-            ...h,
-            task: fullTaskStr,
-            subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
-            category: editTaskCategory || undefined,
-            startTime: editStartTime || undefined,
-            duration: formattedDuration,
-          };
-        }
-        return h;
-      });
-      updateEntryForDate(targetDate, { hours: updatedHours });
+
+      if (editScope === 'series' && actionTask.recurringId) {
+        if (editRepeatDays.length === 0) return;
+        updateRecurringBlock(actionTask.recurringId, {
+          task: fullTaskStr,
+          subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
+          category: editTaskCategory || 'Class',
+          startTime: editStartTime || undefined,
+          duration: formattedDuration,
+          daysOfWeek: editRepeatDays,
+        });
+      } else if (actionTask.isVirtualRecurring && actionTask.recurringId) {
+        const rule = recurringBlocks.find((r) => r.id === actionTask.recurringId);
+        const materialized: HourBlock = rule
+          ? materializeRecurringBlock(rule, {
+              task: fullTaskStr,
+              subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
+              category: editTaskCategory || 'Class',
+              startTime: editStartTime || undefined,
+              duration: formattedDuration,
+              done: actionTask.done,
+              isRecurringOverride: true,
+            })
+          : {
+              id: uid(),
+              task: fullTaskStr,
+              subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
+              category: editTaskCategory || 'Class',
+              startTime: editStartTime || undefined,
+              duration: formattedDuration,
+              done: actionTask.done,
+              recurringId: actionTask.recurringId,
+              isRecurringOverride: true,
+            };
+        updateEntryForDate(targetDate, {
+          hours: [...(baseEntry.hours || []), materialized],
+        });
+      } else {
+        const updatedHours = (baseEntry.hours || []).map((h) => {
+          if (h.id === actionTask.originalId) {
+            return {
+              ...h,
+              task: fullTaskStr,
+              subjectId: editTaskCategory === 'Break' ? undefined : editTaskSubjectId || undefined,
+              category: editTaskCategory || undefined,
+              startTime: editStartTime || undefined,
+              duration: formattedDuration,
+              ...(h.recurringId ? { isRecurringOverride: true } : {}),
+            };
+          }
+          return h;
+        });
+        updateEntryForDate(targetDate, { hours: updatedHours });
+      }
     }
     showToast('Task saved');
     closeOverlay();
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = (scope: 'single' | 'series' = 'single') => {
     if (!actionTask) return;
     playUiSound('delete');
     triggerHaptic('warning');
     const targetDate = actionTask.date;
+
+    if (actionTask.source === 'hour' && actionTask.recurringId) {
+      if (scope === 'series') {
+        deleteRecurringBlock(actionTask.recurringId);
+        showToast('Repeating series deleted');
+        closeOverlay();
+        return;
+      }
+
+      // Single-day skip: exclude this date on the rule and drop any materialized copy for this day
+      const rule = recurringBlocks.find((r) => r.id === actionTask.recurringId);
+      if (rule) {
+        const nextExcluded = Array.from(new Set([...(rule.excludedDates || []), targetDate]));
+        updateRecurringBlock(rule.id, { excludedDates: nextExcluded });
+      }
+      const baseEntry = dailyEntries[targetDate];
+      if (baseEntry && !actionTask.isVirtualRecurring) {
+        const updatedHours = (baseEntry.hours || []).filter(
+          (h) => h.id !== actionTask.originalId && h.recurringId !== actionTask.recurringId
+        );
+        updateEntryForDate(targetDate, { hours: updatedHours });
+      }
+      showToast('Skipped for this day');
+      closeOverlay();
+      return;
+    }
+
     const baseEntry = dailyEntries[targetDate];
     if (!baseEntry) {
       closeOverlay();
@@ -2110,9 +2291,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   const getTasksForDate = (dateStr: string): AgendaTask[] => {
     const dayEntry = dailyEntries[dateStr];
     const result: AgendaTask[] = [];
+    const mergedHours = getMergedHourBlocksForDate(dateStr, dailyEntries, recurringBlocks);
 
-    if (dayEntry && dayEntry.hours) {
-      dayEntry.hours.forEach((h) => {
+    if (mergedHours.length > 0) {
+      mergedHours.forEach((h) => {
         let title = h.task;
         let detail: string | undefined = undefined;
         const colonIdx = h.task.indexOf(':');
@@ -2188,6 +2370,8 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           softPalette,
           subjectId: resolvedSubj?.id,
           isBreak,
+          recurringId: h.recurringId,
+          isVirtualRecurring: h.isVirtualRecurring,
         });
       });
     }
@@ -2312,10 +2496,21 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     if (typeof saveFn !== 'function') return;
 
     if (task.source === 'hour') {
-      const updatedHours = (targetEntry.hours || []).map((h) =>
-        h.id === task.originalId ? { ...h, done: markingDone } : h
-      );
-      saveFn(targetDate, { ...targetEntry, hours: updatedHours });
+      if (task.isVirtualRecurring && task.recurringId) {
+        const rule = recurringBlocks.find((r) => r.id === task.recurringId);
+        if (rule) {
+          const materialized = materializeRecurringBlock(rule, { done: markingDone });
+          saveFn(targetDate, {
+            ...targetEntry,
+            hours: [...(targetEntry.hours || []), materialized],
+          });
+        }
+      } else {
+        const updatedHours = (targetEntry.hours || []).map((h) =>
+          h.id === task.originalId ? { ...h, done: markingDone } : h
+        );
+        saveFn(targetDate, { ...targetEntry, hours: updatedHours });
+      }
     } else {
       if (task.lessonId && task.partId) {
         const lesson = lessons.find((l) => l.id === task.lessonId);
@@ -2507,9 +2702,27 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
     const applyTimeToTask = (t: AgendaTask, timeStr: string) => {
       if (t.source === 'hour') {
-        updatedHours = updatedHours.map((h) =>
-          h.id === t.originalId ? { ...h, startTime: timeStr } : h
-        );
+        if (t.isVirtualRecurring && t.recurringId) {
+          const rule = recurringBlocks.find((r) => r.id === t.recurringId);
+          if (rule) {
+            updatedHours.push(
+              materializeRecurringBlock(rule, {
+                startTime: timeStr,
+                isRecurringOverride: true,
+              })
+            );
+          }
+        } else {
+          updatedHours = updatedHours.map((h) =>
+            h.id === t.originalId
+              ? {
+                  ...h,
+                  startTime: timeStr,
+                  ...(h.recurringId ? { isRecurringOverride: true } : {}),
+                }
+              : h
+          );
+        }
       } else if (t.source === 'subject') {
         updatedSubjects = updatedSubjects.map((s) =>
           s.id === t.originalId ? { ...s, startTime: timeStr } : s
@@ -2549,7 +2762,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     for (const dateStr of pastDates) {
       const dayTasks = getTasksForDate(dateStr);
       for (const t of dayTasks) {
-        if (t.isBreak || t.done || t.source === 'revisit') continue;
+        if (t.isBreak || t.done || t.source === 'revisit' || t.recurringId) continue;
         if (t.source === 'subject' && t.lessonId && !lessons.some((l) => l.id === t.lessonId)) {
           continue;
         }
@@ -2557,7 +2770,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       }
     }
     return items;
-  }, [dailyEntries, today, lessons, subjects, revisits, nowMinutes]);
+  }, [dailyEntries, recurringBlocks, today, lessons, subjects, revisits, nowMinutes]);
 
   const showCarryOverStrip =
     (filterMode === 'today' || (filterMode === 'custom' && selectedDate === today)) &&
@@ -2591,6 +2804,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           lessons,
           revisits,
           dailyEntries,
+          recurringBlocks,
           examDate,
         },
         ...(customWeeklyTargets ? { customWeeklyTargets } : {}),
@@ -2638,15 +2852,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     if (filterMode === 'custom') return getTasksForDate(selectedDate);
 
     const upcomingTasks: AgendaTask[] = [];
+    const next14Days = Array.from({ length: 14 }, (_, i) => addDays(today, i));
     const dateKeys = Array.from(
       new Set([
-        today,
-        addDays(today, 1),
-        addDays(today, 2),
-        addDays(today, 3),
-        addDays(today, 4),
-        addDays(today, 5),
-        addDays(today, 6),
+        ...next14Days,
         ...Object.keys(dailyEntries).filter((d) => d >= today),
       ])
     ).sort();
@@ -2669,7 +2878,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
     });
 
     return upcomingTasks;
-  }, [filterMode, selectedDate, today, nowMinutes, dailyEntries, subjects, lessons, revisits]);
+  }, [filterMode, selectedDate, today, nowMinutes, dailyEntries, recurringBlocks, subjects, lessons, revisits]);
 
   const tasksToRender = useMemo(() => {
     if (!searchQuery.trim()) return displayedTasks;
@@ -2726,11 +2935,21 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         hasTasks: hasTasksForDate(dateStr),
       };
     });
-  }, [activeDisplayDate, filterMode, today, dailyEntries, revisits]);
+  }, [activeDisplayDate, filterMode, today, dailyEntries, recurringBlocks, revisits]);
 
   const handleCreateTask = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetDate = filterMode === 'tomorrow' ? addDays(today, 1) : selectedDate;
+    const targetDate = addTargetDate || activeTargetDate;
+    const tomorrow = addDays(today, 1);
+    const addedDateToast =
+      targetDate === today
+        ? 'Task added'
+        : targetDate === tomorrow
+        ? 'Added for Tomorrow'
+        : `Added for ${new Date(targetDate.replace(/-/g, '/')).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+          })}`;
 
     if (addMode === 'task') {
       const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime);
@@ -2758,11 +2977,34 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       };
 
       updateEntryForDate(targetDate, { hours: [...(baseEntry.hours || []), newHour] });
-      showToast('Task added');
+      showToast(addedDateToast);
       setNewTaskTitle('');
       setNewTaskDetail('');
       setNewTaskSubjectId('');
       setNewTaskCategory('Study Block');
+      closeOverlay();
+    } else if (addMode === 'repeating') {
+      const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime);
+      if (!newTaskTitle.trim() || newRepeatDays.length === 0 || rangeMins === null) return;
+      const fullTaskStr = newTaskDetail.trim()
+        ? `${newTaskTitle.trim()}: ${newTaskDetail.trim()}`
+        : newTaskTitle.trim();
+
+      addRecurringBlock({
+        task: fullTaskStr,
+        subjectId: newTaskSubjectId || undefined,
+        category: newRepeatCategory || 'Class',
+        startTime: newTaskStartTime || undefined,
+        duration: formatMinutesAsDuration(rangeMins),
+        daysOfWeek: [...newRepeatDays],
+        startDate: newRepeatStartDate || targetDate,
+      });
+
+      showToast(`Repeats ${formatWeekdaysShort(newRepeatDays)}`);
+      setNewTaskTitle('');
+      setNewTaskDetail('');
+      setNewTaskSubjectId('');
+      setNewRepeatCategory('Class');
       closeOverlay();
     } else {
       const rangeMins = getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime);
@@ -2803,7 +3045,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           updateLessonParts(newLessonId, updatedParts);
         }
       }
-      showToast('Task added');
+      showToast(addedDateToast);
       setNewSubjId('');
       setNewLessonId('');
       setNewPartId('');
@@ -2822,22 +3064,26 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           </span>
         </div>
         <div className="flex items-center gap-1">
-          <button
+          <motion.button
             type="button"
             onClick={handlePrevMonth}
-            className="sakuga-pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
             aria-label="Previous month"
           >
             <ChevronLeft size={16} />
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
             onClick={handleNextMonth}
-            className="sakuga-pressable w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
             aria-label="Next month"
           >
             <ChevronRight size={16} />
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -2852,10 +3098,12 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       <div className="grid grid-cols-7 gap-y-1 text-center pt-2 tabular-nums">
         {calendarGridCells.map((cell) => (
           <div key={cell.dateStr} className="flex items-center justify-center">
-            <button
+            <motion.button
               type="button"
               onClick={() => handleSelectCalendarDate(cell.dateStr)}
-              className={`sakuga-pressable w-8 h-8 rounded-full flex flex-col items-center justify-center text-xs font-sans transition-colors cursor-pointer relative select-none ${
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
+              className={`w-8 h-8 rounded-full flex flex-col items-center justify-center text-xs font-sans transition-colors cursor-pointer relative select-none ${
                 cell.isSelected
                   ? 'bg-[#181715] text-[#FFFDF9] font-bold'
                   : cell.isToday
@@ -2873,7 +3121,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   }`}
                 />
               )}
-            </button>
+            </motion.button>
           </div>
         ))}
       </div>
@@ -2905,64 +3153,63 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       </div>
 
       <div className="divide-y divide-[#EFECE6]">
-        {dueRevisits.slice(0, 4).map((r) => {
+        {dueRevisits.slice(0, 4).map((r, idx) => {
           const isOverdue = r.date < today;
           const subject = subjects.find((s) => s.id === r.subjectId);
           const lesson = lessons.find((l) => l.id === r.lessonId);
           const accentColor = getSoftSubjectPaletteById(r.subjectId, subjects).accent;
 
           return (
-            <div
-              key={r.id}
-              className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-3"
-            >
-              <AppCheckbox
-                checked={false}
-                onChange={(_checked, el) => {
-                  const isClearingAll = dueRevisits.length === 1;
-                  updateRevisit(r.id, { done: true });
-                  triggerCompletionVfx({
-                    targetEl: el,
-                    color: isClearingAll ? '#16A34A' : accentColor,
-                    variant: isClearingAll ? 'milestone' : 'tick',
-                    title: isClearingAll ? 'All Due Reviews Done!' : undefined,
-                  });
-                }}
-                ariaLabel={`Complete review for ${lesson?.name || 'lesson'}`}
-                className="sk-row -ml-1 flex-shrink-0"
-                stopPropagation
-              />
+            <StaggerItem key={r.id} index={idx}>
+              <div className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-3">
+                <AppCheckbox
+                  checked={false}
+                  onChange={(_checked, el) => {
+                    const isClearingAll = dueRevisits.length === 1;
+                    updateRevisit(r.id, { done: true });
+                    triggerCompletionVfx({
+                      targetEl: el,
+                      color: isClearingAll ? '#16A34A' : accentColor,
+                      variant: isClearingAll ? 'milestone' : 'tick',
+                      title: isClearingAll ? 'All Due Reviews Done!' : undefined,
+                    });
+                  }}
+                  ariaLabel={`Complete review for ${lesson?.name || 'lesson'}`}
+                  className="sk-row -ml-1 flex-shrink-0"
+                  stopPropagation
+                />
 
-              <div className="flex-1 min-w-0">
-                <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
-                  {lesson?.name || 'Lesson Revisit'}
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs font-sans text-[#78716C] tabular-nums">
-                  <span
-                    className="inline-flex items-center gap-1.5 font-semibold"
-                    style={{ color: accentColor }}
-                  >
+                <div className="flex-1 min-w-0">
+                  <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
+                    {lesson?.name || 'Lesson Revisit'}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs font-sans text-[#78716C] tabular-nums">
                     <span
-                      className="w-2 h-2 rounded-[3px] flex-shrink-0"
-                      style={{ backgroundColor: accentColor }}
-                      aria-hidden="true"
-                    />
-                    <span>{subject?.name || 'Subject'}</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>{r.type}</span>
-                  <span aria-hidden="true">·</span>
-                  {isOverdue ? (
-                    <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
-                      <AlertCircle size={12} />
-                      <span>Overdue</span>
+                      className="inline-flex items-center gap-1.5 font-semibold"
+                      style={{ color: accentColor }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-[3px] flex-shrink-0"
+                        style={{ backgroundColor: accentColor }}
+                        aria-hidden="true"
+                      />
+                      <span>{subject?.name || 'Subject'}</span>
                     </span>
-                  ) : (
-                    <span className="text-[#181715] font-semibold">Due today</span>
-                  )}
+                    <span aria-hidden="true">·</span>
+                    <span>{r.type}</span>
+                    <span aria-hidden="true">·</span>
+                    {isOverdue ? (
+                      <span className="inline-flex items-center gap-1 text-[#DC2626] font-semibold">
+                        <AlertCircle size={12} />
+                        <span>Overdue</span>
+                      </span>
+                    ) : (
+                      <span className="text-[#181715] font-semibold">Due today</span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            </StaggerItem>
           );
         })}
       </div>
@@ -2997,85 +3244,88 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
       </div>
 
       <div className="divide-y divide-[#EFECE6]">
-        {visibleCarryOverTasks.map((task) => {
+        {visibleCarryOverTasks.map((task, idx) => {
           const missedDateLabel = new Date(task.date.replace(/-/g, '/')).toLocaleDateString('en-US', {
             month: 'short',
             day: 'numeric',
           });
 
           return (
-            <div
-              key={task.id}
-              className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-2.5 sm:gap-3"
-            >
-              <AppCheckbox
-                checked={false}
-                onChange={() => handleToggleTask(task)}
-                ariaLabel={`Mark ${task.title} complete`}
-                title="Mark complete"
-                className="sk-row -ml-1 flex-shrink-0"
-                stopPropagation
-              />
+            <StaggerItem key={task.id} index={idx}>
+              <div className="px-4 sm:px-5 py-3 hover:bg-[#F6F4EF]/55 transition-colors flex items-center gap-2.5 sm:gap-3">
+                <AppCheckbox
+                  checked={false}
+                  onChange={() => handleToggleTask(task)}
+                  ariaLabel={`Mark ${task.title} complete`}
+                  title="Mark complete"
+                  className="sk-row -ml-1 flex-shrink-0"
+                  stopPropagation
+                />
 
-              <div className="flex-1 min-w-0">
-                <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
-                  {task.title}
-                </div>
-                <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs font-sans text-[#78716C] tabular-nums">
-                  <span
-                    className="inline-flex items-center gap-1.5 font-semibold"
-                    style={{ color: task.accentColor }}
-                  >
+                <div className="flex-1 min-w-0">
+                  <div className="font-sans font-semibold text-sm text-[#181715] leading-snug break-words">
+                    {task.title}
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-0.5 text-xs font-sans text-[#78716C] tabular-nums">
                     <span
-                      className="w-2 h-2 rounded-[3px] flex-shrink-0"
-                      style={{ backgroundColor: task.accentColor }}
-                      aria-hidden="true"
-                    />
-                    <span>{task.subjectLabel}</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[#D97706] font-semibold">{missedDateLabel}</span>
-                  {task.duration && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{task.duration}</span>
-                    </>
-                  )}
+                      className="inline-flex items-center gap-1.5 font-semibold"
+                      style={{ color: task.accentColor }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-[3px] flex-shrink-0"
+                        style={{ backgroundColor: task.accentColor }}
+                        aria-hidden="true"
+                      />
+                      <span>{task.subjectLabel}</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-[#D97706] font-semibold">{missedDateLabel}</span>
+                    {task.duration && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{task.duration}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 flex-shrink-0">
+                  <AppButton
+                    variant="secondary"
+                    onClick={() => handleMoveCarryOverToToday([task])}
+                    title="Move to Today's schedule"
+                    className="sk-header"
+                  >
+                    Move
+                  </AppButton>
+                  <motion.button
+                    type="button"
+                    onClick={() => handleDismissCarryOver(task)}
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    aria-label={`Dismiss ${task.title}`}
+                    title="Dismiss missed task"
+                    className="w-8 h-8 rounded-lg flex items-center justify-center text-[#A8A29E] hover:text-[#DC2626] hover:bg-[#DC2626]/8 transition-colors cursor-pointer"
+                  >
+                    <X size={15} />
+                  </motion.button>
                 </div>
               </div>
-
-              <div className="flex items-center gap-1.5 flex-shrink-0">
-                <AppButton
-                  variant="secondary"
-                  onClick={() => handleMoveCarryOverToToday([task])}
-                  title="Move to Today's schedule"
-                  className="sk-header"
-                >
-                  Move
-                </AppButton>
-                <button
-                  type="button"
-                  onClick={() => handleDismissCarryOver(task)}
-                  aria-label={`Dismiss ${task.title}`}
-                  title="Dismiss missed task"
-                  className="w-8 h-8 rounded-lg flex items-center justify-center text-[#A8A29E] hover:text-[#DC2626] hover:bg-[#DC2626]/8 transition-colors cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-            </div>
+            </StaggerItem>
           );
         })}
       </div>
 
       {carryOverTasks.length > 4 && (
-        <button
+        <motion.button
           type="button"
           onClick={() => setShowAllCarryOver((prev) => !prev)}
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           className="w-full py-2.5 border-t border-[#EFECE6] text-xs font-sans font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#F6F4EF]/60 transition-colors cursor-pointer"
         >
           {showAllCarryOver ? 'Show fewer' : `Show all ${carryOverTasks.length} unfinished tasks`}
-        </button>
+        </motion.button>
       )}
     </section>
   );
@@ -3126,7 +3376,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
 
             {/* Desktop Utility Icon Actions */}
             <div className="hidden lg:flex items-center gap-1">
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   playUiSound(isSearchOpen ? 'close' : 'open');
@@ -3134,7 +3384,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   if (isSearchOpen) closeOverlay();
                   else openOverlay('calendar-search');
                 }}
-                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isSearchOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3143,28 +3395,32 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 aria-label="Search tasks"
               >
                 <Search size={16} />
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
                   openOverlay('calendar-notes');
                 }}
-                className="sakuga-pressable w-9 h-9 rounded-xl border bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-9 h-9 rounded-xl border bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
                 title="Daily Reflections"
                 aria-label="Daily Reflections"
               >
                 <PenTool size={16} />
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
                   openOverlay('calendar-backup');
                 }}
-                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isBackupModalOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3173,15 +3429,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 aria-label="Backup & Restore"
               >
                 <Download size={16} />
-              </button>
+              </motion.button>
 
-              <button
+              <motion.button
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
                   openOverlay('calendar-tools');
                 }}
-                className={`sakuga-pressable w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className={`w-9 h-9 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
                   isToolsMenuOpen
                     ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                     : 'bg-[#FFFDF9] text-[#57534E] border-[#E4E0D8] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3190,17 +3448,19 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 aria-label="Effects & Sound"
               >
                 <SlidersHorizontal size={16} />
-              </button>
+              </motion.button>
             </div>
 
             {/* Mobile / Tablet Overflow Tools Button */}
-            <button
+            <motion.button
               type="button"
               onClick={() => {
                 triggerHaptic('light');
                 openOverlay('calendar-tools');
               }}
-              className={`sakuga-pressable lg:hidden w-[38px] h-[38px] rounded-[14px] border flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer ${
+              whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+              transition={IOS_TAP_SPRING}
+              className={`lg:hidden w-[38px] h-[38px] rounded-[14px] border flex items-center justify-center flex-shrink-0 transition-colors cursor-pointer ${
                 isToolsMenuOpen || isSearchOpen || isBackupModalOpen
                   ? 'bg-[#181715] text-[#FFFDF9] border-[#181715]'
                   : 'bg-[#FFFDF9] text-[#44403C] border-[#DFDAD0] hover:text-[#181715] hover:bg-[#EDEAE2]'
@@ -3209,7 +3469,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               aria-label="Tools & Calendar options"
             >
               <MoreHorizontal size={17} strokeWidth={2.2} />
-            </button>
+            </motion.button>
           </div>
         </div>
 
@@ -3274,34 +3534,40 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             </div>
 
             <div className="flex items-center gap-1">
-              <button
+              <motion.button
                 type="button"
                 onClick={() => handleShiftWeek(-7)}
-                className="sakuga-pressable w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
                 aria-label="Previous week"
                 title="Previous week"
               >
                 <ChevronLeft size={16} />
-              </button>
-              <button
+              </motion.button>
+              <motion.button
                 type="button"
                 onClick={() => handleShiftWeek(7)}
-                className="sakuga-pressable w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EAE6DC] transition-colors cursor-pointer"
                 aria-label="Next week"
                 title="Next week"
               >
                 <ChevronRight size={16} />
-              </button>
+              </motion.button>
             </div>
           </div>
 
           <div className="grid grid-cols-7 gap-1">
             {weekStripDays.map((day) => (
-              <button
+              <motion.button
                 key={day.dateStr}
                 type="button"
                 onClick={() => handleSelectCalendarDate(day.dateStr)}
-                className={`sakuga-pressable min-h-[56px] py-2 rounded-[14px] flex flex-col items-center justify-center gap-1 transition-all cursor-pointer select-none ${
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className={`min-h-[56px] py-2 rounded-[14px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer select-none ${
                   day.isSelected
                     ? 'bg-[#181715] text-[#FFFDF9] shadow-[0_6px_14px_-6px_rgba(24,23,21,0.34)]'
                     : day.isToday
@@ -3328,7 +3594,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       : 'bg-transparent'
                   }`}
                 />
-              </button>
+              </motion.button>
             ))}
           </div>
         </div>
@@ -3492,13 +3758,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         </span>
                       </div>
                       <div className="divide-y divide-[#EFECE6]">
-                        {unscheduledTasks.map((task) => (
-                          <AgendaTaskRow
-                            key={task.id}
-                            task={task}
-                            onToggle={handleToggleTask}
-                            onLongPress={handleTaskLongPress}
-                          />
+                        {unscheduledTasks.map((task, idx) => (
+                          <StaggerItem key={task.id} index={idx}>
+                            <AgendaTaskRow
+                              task={task}
+                              onToggle={handleToggleTask}
+                              onLongPress={handleTaskLongPress}
+                            />
+                          </StaggerItem>
                         ))}
                       </div>
                     </div>
@@ -3532,13 +3799,14 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               </div>
 
               <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
-                {tasksToRender.map((task) => (
-                  <AgendaTaskRow
-                    key={task.id}
-                    task={task}
-                    onToggle={handleToggleTask}
-                    onLongPress={handleTaskLongPress}
-                  />
+                {tasksToRender.map((task, idx) => (
+                  <StaggerItem key={task.id} index={idx}>
+                    <AgendaTaskRow
+                      task={task}
+                      onToggle={handleToggleTask}
+                      onLongPress={handleTaskLongPress}
+                    />
+                  </StaggerItem>
                 ))}
               </div>
             </section>
@@ -3561,25 +3829,29 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               Sound, haptics &amp; agenda utilities
             </p>
           </div>
-          <button
+          <motion.button
             type="button"
             onClick={closeOverlay}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
             aria-label="Close"
           >
             <X size={18} />
-          </button>
+          </motion.button>
         </div>
 
         <div className="flex flex-col gap-2">
-          <button
+          <motion.button
             type="button"
             onClick={() => {
               playUiSound('tap');
               triggerHaptic('light');
               openOverlay('calendar-search');
             }}
-            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
               <Search size={16} />
@@ -3590,15 +3862,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 Filter today&apos;s agenda by title or subject
               </div>
             </div>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={() => {
               triggerHaptic('light');
               openOverlay('calendar-notes');
             }}
-            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
               <PenTool size={16} />
@@ -3613,7 +3887,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                   : 'Teach-back summary & mistake log'}
               </div>
             </div>
-          </button>
+          </motion.button>
 
           <div className="w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9]">
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
@@ -3657,13 +3931,15 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
             />
           </div>
 
-          <button
+          <motion.button
             type="button"
             onClick={() => {
               handleToggleMonthGrid();
               closeOverlay();
             }}
-            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
               <ChevronDown
@@ -3679,15 +3955,17 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 Jump to any day in {viewingMonthName} {viewingYear}
               </div>
             </div>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
             onClick={() => {
               triggerHaptic('light');
               openOverlay('calendar-backup');
             }}
-            className="sakuga-pressable lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className="lg:hidden w-full min-h-[52px] flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
           >
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0">
               <Download size={16} />
@@ -3700,7 +3978,7 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                 Export or restore your study data (.json)
               </div>
             </div>
-          </button>
+          </motion.button>
         </div>
       </SpringModal>
 
@@ -3719,14 +3997,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               Save a copy of your study data or restore from a file
             </p>
           </div>
-          <button
+          <motion.button
             type="button"
             onClick={closeOverlay}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
             aria-label="Close"
           >
             <X size={18} />
-          </button>
+          </motion.button>
         </div>
 
         <div className="space-y-4">
@@ -3792,14 +4072,16 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               Daily Reflections
             </h3>
           </div>
-          <button
+          <motion.button
             type="button"
             onClick={closeOverlay}
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
             aria-label="Close"
           >
             <X size={18} />
-          </button>
+          </motion.button>
         </div>
 
         <div className="space-y-4">
@@ -3843,482 +4125,170 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
         </div>
       </SpringModal>
 
-      {/* Add Task / Subject Log Modal */}
-      <SpringModal
+      {/* Full-Screen Tap-First Add Task Composer */}
+      <AddTaskComposer
         isOpen={isAddModalOpen}
         onClose={closeOverlay}
-        panelClassName="bg-[#FFFDF9] rounded-t-3xl sm:rounded-3xl shadow-2xl border border-[#E4E0D8] w-full sm:max-w-md p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 max-h-[90dvh] overflow-y-auto"
-      >
-              <div className="flex justify-between items-center mb-4">
-                <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
-                  Add to Agenda
-                </h3>
-                <button
-                  type="button"
-                  onClick={closeOverlay}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
-                  aria-label="Close"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-
-              <AppSegmentedControl
-                label="Entry type"
-                value={addMode}
-                onChange={(nextMode) => {
-                  setAddMode(nextMode);
-                  if (nextMode === 'task') {
-                    cancelPendingVideoLookup();
-                  } else if (newLessonId && newPartId) {
-                    const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
-                    const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
-                    resolveVideoDurationForPart(newLessonId, partObj, 'add');
-                  }
-                }}
-                options={[
-                  { id: 'task', label: 'General Task' },
-                  { id: 'subject', label: 'Subject Log' },
-                ]}
-                fullWidth
-                className="mb-4"
-              />
-
-              <form onSubmit={handleCreateTask} className="space-y-3.5">
-                {addMode === 'task' ? (
-                  <>
-                    <div>
-                      <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                        Task Title
-                      </label>
-                      <AppInput
-                        label="Task Title"
-                        value={newTaskTitle}
-                        onChange={setNewTaskTitle}
-                        placeholder="e.g. Physics Past Paper 2021"
-                        autoFocus
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                        Details / Notes (Optional)
-                      </label>
-                      <AppInput
-                        label="Details / Notes"
-                        value={newTaskDetail}
-                        onChange={setNewTaskDetail}
-                        placeholder="e.g. Structured Essay questions 1 to 4"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Subject
-                        </label>
-                        <select
-                          value={newTaskCategory === 'Break' ? '' : newTaskSubjectId}
-                          disabled={newTaskCategory === 'Break'}
-                          onChange={(e) => setNewTaskSubjectId(e.target.value)}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715] disabled:opacity-60"
-                        >
-                          <option value="">General</option>
-                          {subjects.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                          Category
-                        </label>
-                        <select
-                          value={newTaskCategory}
-                          onChange={(e) => {
-                            const nextCat = e.target.value;
-                            setNewTaskCategory(nextCat);
-                            if (nextCat === 'Break') {
-                              setNewTaskSubjectId('');
-                              if (!newTaskTitle.trim()) {
-                                setNewTaskTitle('Break');
-                              }
-                              setNewTaskEndTime(shiftHHMM(newTaskStartTime, 15));
-                            }
-                          }}
-                          className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                        >
-                          {GENERAL_CATEGORIES.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                            Start Time
-                          </label>
-                          <input
-                            type="time"
-                            required
-                            value={newTaskStartTime}
-                            onChange={(e) => {
-                              const nextStart = e.target.value;
-                              setNewTaskStartTime(nextStart);
-                              setNewTaskEndTime(
-                                preserveDurationOnStartShift(
-                                  nextStart,
-                                  newTaskStartTime,
-                                  newTaskEndTime,
-                                  newTaskCategory === 'Break' ? 15 : 50
-                                )
-                              );
-                            }}
-                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                            End Time
-                          </label>
-                          <input
-                            type="time"
-                            required
-                            value={newTaskEndTime}
-                            onChange={(e) => setNewTaskEndTime(e.target.value)}
-                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                          />
-                        </div>
-                      </div>
-                      {(() => {
-                        const mins = getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime);
-                        return mins !== null ? (
-                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
-                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
-                          </p>
-                        ) : (
-                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
-                            End time must be after start time
-                          </p>
-                        );
-                      })()}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div>
-                      <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                        Subject
-                      </label>
-                      <select
-                        required
-                        value={newSubjId}
-                        onChange={(e) => {
-                          const sId = e.target.value;
-                          setNewSubjId(sId);
-                          setNewLessonId('');
-                          setNewPartId('');
-                          cancelPendingVideoLookup();
-                          setNewSubjEndTime(shiftHHMM(newTaskStartTime, 45));
-                        }}
-                        className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                      >
-                        <option value="">-- Choose Subject --</option>
-                        {subjects.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    {newSubjId &&
-                      (() => {
-                        const subjLessons = lessons.filter((l) => l.subjectId === newSubjId);
-                        if (subjLessons.length === 0) {
-                          return (
-                            <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl text-xs text-[#92400E] space-y-2">
-                              <div className="flex items-center gap-1.5 font-bold">
-                                <AlertCircle size={15} className="text-[#D97706] flex-shrink-0" />
-                                <span>No lessons in this subject yet</span>
-                              </div>
-                              <p className="text-[11px] leading-relaxed m-0 text-[#B45309]">
-                                Please add lessons and parts in the Curriculum tab first before scheduling tasks.
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => openSubject(newSubjId)}
-                                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] underline hover:text-[#78350F] cursor-pointer pt-0.5"
-                              >
-                                <span>Open Curriculum tab to add lessons →</span>
-                              </button>
-                            </div>
-                          );
-                        }
-
-                        const selectedLessonObj = lessons.find((l) => l.id === newLessonId);
-                        const lessonParts = selectedLessonObj?.parts || [];
-
-                        return (
-                          <>
-                            <div>
-                              <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                                Lesson
-                              </label>
-                              <select
-                                required
-                                value={newLessonId}
-                                onChange={(e) => {
-                                  const lId = e.target.value;
-                                  setNewLessonId(lId);
-                                  const chosen = lessons.find((l) => l.id === lId);
-                                  const parts = chosen?.parts || [];
-                                  const firstUnwatched = parts.find((p) => !p.watched);
-                                  const initialPart = firstUnwatched || parts[0];
-                                  const initialPartId = initialPart ? initialPart.id : '';
-                                  setNewPartId(initialPartId);
-                                  setNewSubjStudied(initialPart ? !!initialPart.watched : false);
-                                  setNewSubjConfidence(chosen?.confidence || '');
-                                  resolveVideoDurationForPart(lId, initialPart, 'add', {
-                                    fallbackToDefaultEnd: true,
-                                  });
-                                }}
-                                className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                              >
-                                <option value="">-- Choose Lesson --</option>
-                                {subjLessons.map((l) => (
-                                  <option key={l.id} value={l.id}>
-                                    {l.name} {l.done ? '✓ (Completed)' : ''}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            {newLessonId &&
-                              (() => {
-                                if (lessonParts.length === 0) {
-                                  return (
-                                    <div className="p-3 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl text-xs text-[#92400E] space-y-2">
-                                      <div className="flex items-center gap-1.5 font-bold">
-                                        <AlertCircle size={15} className="text-[#D97706] flex-shrink-0" />
-                                        <span>No parts in this lesson yet</span>
-                                      </div>
-                                      <p className="text-[11px] leading-relaxed m-0 text-[#B45309]">
-                                        Please add parts (e.g. Day 01, Day 02) to this lesson in the Curriculum tab first.
-                                      </p>
-                                      <button
-                                        type="button"
-                                        onClick={() => openSubject(newSubjId)}
-                                        className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] underline hover:text-[#78350F] cursor-pointer pt-0.5"
-                                      >
-                                        <span>Open Curriculum tab to add parts →</span>
-                                      </button>
-                                    </div>
-                                  );
-                                }
-
-                                const unwatchedCount = lessonParts.filter((p) => !p.watched).length;
-                                const selectedPartObj = lessonParts.find((p) => p.id === newPartId);
-                                const showLookupStatus =
-                                  Boolean(selectedPartObj?.videoLink) &&
-                                  videoLookupState.status !== 'idle' &&
-                                  videoLookupState.partId === selectedPartObj?.id;
-
-                                return (
-                                  <div>
-                                    <div className="flex items-center justify-between mb-1">
-                                      <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider">
-                                        Specific Part
-                                      </label>
-                                      <span className="text-[11px] font-sans font-medium text-[#78716C] tabular-nums">
-                                        {unwatchedCount} unwatched
-                                      </span>
-                                    </div>
-                                    <select
-                                      required
-                                      value={newPartId}
-                                      onChange={(e) => {
-                                        const pId = e.target.value;
-                                        setNewPartId(pId);
-                                        const pObj = lessonParts.find((p) => p.id === pId);
-                                        if (pObj) {
-                                          setNewSubjStudied(pObj.watched);
-                                        }
-                                        resolveVideoDurationForPart(newLessonId, pObj, 'add', {
-                                          fallbackToDefaultEnd: true,
-                                        });
-                                      }}
-                                      className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                                    >
-                                      <option value="">-- Choose Part --</option>
-                                      {lessonParts.map((p) => (
-                                        <option key={p.id} value={p.id}>
-                                          {p.name} {p.watched ? '✓ (Watched)' : '(Unwatched)'}
-                                        </option>
-                                      ))}
-                                    </select>
-
-                                    {showLookupStatus && selectedPartObj && (
-                                      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] font-sans text-[#57534E] min-h-[24px]">
-                                        {videoLookupState.status === 'loading' ? (
-                                          <span className="inline-flex items-center gap-1.5 text-[#57534E]">
-                                            <Loader2 size={12} className="animate-spin text-[#181715]" />
-                                            <span>Checking YouTube video length...</span>
-                                          </span>
-                                        ) : videoLookupState.status === 'ready' ? (
-                                          <span className="text-[#2B634B] font-medium tabular-nums">
-                                            YouTube length · {formatMinutesAsDuration(videoLookupState.minutes)}
-                                          </span>
-                                        ) : videoLookupState.status === 'live' ? (
-                                          <span>Live stream · set End Time manually</span>
-                                        ) : videoLookupState.status === 'non-youtube' ? (
-                                          <span>Non-YouTube link · set End Time manually</span>
-                                        ) : (
-                                          <span>YouTube length unavailable · set End Time manually</span>
-                                        )}
-
-                                        {videoLookupState.status !== 'loading' &&
-                                          videoLookupState.status !== 'non-youtube' && (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                resolveVideoDurationForPart(
-                                                  newLessonId,
-                                                  selectedPartObj,
-                                                  'add',
-                                                  { forceRefresh: true }
-                                                )
-                                              }
-                                              className="inline-flex items-center gap-1 min-h-[32px] px-2 -mr-1 rounded-lg text-[11px] font-semibold text-[#57534E] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer whitespace-nowrap flex-shrink-0"
-                                            >
-                                              <RotateCcw size={11} />
-                                              <span>Refresh</span>
-                                            </button>
-                                          )}
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                          </>
-                        );
-                      })()}
-
-                    <div>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                            Start Time
-                          </label>
-                          <input
-                            type="time"
-                            required
-                            value={newTaskStartTime}
-                            onChange={(e) => {
-                              const nextStart = e.target.value;
-                              setNewTaskStartTime(nextStart);
-                              setNewSubjEndTime(
-                                preserveDurationOnStartShift(
-                                  nextStart,
-                                  newTaskStartTime,
-                                  newSubjEndTime,
-                                  45
-                                )
-                              );
-                            }}
-                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1">
-                            End Time
-                          </label>
-                          <input
-                            type="time"
-                            required
-                            value={newSubjEndTime}
-                            onChange={(e) => {
-                              manualEndOverrideRef.current = true;
-                              setNewSubjEndTime(e.target.value);
-                            }}
-                            className="w-full bg-[#F6F4EF] border border-[#E4E0D8] rounded-xl px-3 py-2.5 text-sm tabular-nums focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none text-[#181715]"
-                          />
-                        </div>
-                      </div>
-                      {(() => {
-                        const mins = getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime);
-                        return mins !== null ? (
-                          <p className="text-[11px] font-sans text-[#57534E] tabular-nums mt-1.5 mb-0">
-                            Duration: <span className="font-semibold text-[#181715]">{formatMinutesAsDuration(mins)}</span>
-                          </p>
-                        ) : (
-                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1.5 mb-0">
-                            End time must be after start time
-                          </p>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="pt-2 border-t border-[#EFECE6] space-y-3">
-                      <AppCheckbox
-                        checked={newSubjStudied}
-                        onChange={setNewSubjStudied}
-                        className="sk-compact"
-                      >
-                        Watched / Done
-                      </AppCheckbox>
-
-                      <div>
-                        <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider mb-1.5">
-                          Confidence
-                        </label>
-                        <AppRadioGroup
-                          label="Confidence"
-                          value={newSubjConfidence}
-                          onChange={(val) => setNewSubjConfidence(val as 'L' | 'M' | 'H')}
-                          options={[
-                            { value: 'L', label: 'Low' },
-                            { value: 'M', label: 'Medium' },
-                            { value: 'H', label: 'High' },
-                          ]}
-                          className="sk-inline"
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                <div className="pt-2">
-                  <AppButton
-                    type="submit"
-                    disabled={
-                      addMode === 'task'
-                        ? !newTaskTitle.trim() ||
-                          getDurationMinutesFromRange(newTaskStartTime, newTaskEndTime) === null
-                        : getDurationMinutesFromRange(newTaskStartTime, newSubjEndTime) === null ||
-                          !newSubjId ||
-                          !newLessonId ||
-                          !newPartId ||
-                          lessons.filter((l) => l.subjectId === newSubjId).length === 0 ||
-                          (lessons.find((l) => l.id === newLessonId)?.parts || []).length === 0
-                    }
-                    className="sk-full sk-primary-solid"
-                  >
-                    Add Task
-                  </AppButton>
-                </div>
-              </form>
-      </SpringModal>
+        today={today}
+        targetDate={addTargetDate}
+        onChangeTargetDate={(nextDate) => {
+          setAddTargetDate(nextDate);
+          setNewRepeatStartDate(nextDate);
+          if (!manualAddTimeRef.current) {
+            const nextDefaultStart = getDefaultStartTimeForDate(
+              nextDate,
+              today,
+              dailyEntries[nextDate]
+            );
+            setNewTaskStartTime(nextDefaultStart);
+            setNewTaskEndTime(
+              shiftHHMM(
+                nextDefaultStart,
+                addMode === 'repeating' ? 60 : newTaskCategory === 'Break' ? 15 : 50
+              )
+            );
+            const subjMins =
+              videoLookupState.status === 'ready' ? videoLookupState.minutes : 45;
+            setNewSubjEndTime(shiftHHMM(nextDefaultStart, subjMins));
+          }
+        }}
+        addMode={addMode}
+        onChangeAddMode={(nextMode) => {
+          setAddMode(nextMode);
+          if (nextMode === 'task' || nextMode === 'repeating') {
+            cancelPendingVideoLookup();
+            if (nextMode === 'repeating') {
+              if (newRepeatDays.length === 0) {
+                setNewRepeatDays([getWeekdayFromDateStr(addTargetDate)]);
+              }
+              if (!manualAddTimeRef.current) {
+                setNewTaskEndTime(shiftHHMM(newTaskStartTime, 60));
+              }
+            } else if (!manualAddTimeRef.current) {
+              setNewTaskEndTime(
+                shiftHHMM(newTaskStartTime, newTaskCategory === 'Break' ? 15 : 50)
+              );
+            }
+          } else if (newLessonId && newPartId) {
+            const lessonObj = lessonsRef.current.find((l) => l.id === newLessonId);
+            const partObj = lessonObj?.parts?.find((p) => p.id === newPartId);
+            resolveVideoDurationForPart(newLessonId, partObj, 'add');
+          }
+        }}
+        subjects={subjects}
+        lessons={lessons}
+        newTaskTitle={newTaskTitle}
+        setNewTaskTitle={setNewTaskTitle}
+        newTaskDetail={newTaskDetail}
+        setNewTaskDetail={setNewTaskDetail}
+        newTaskSubjectId={newTaskSubjectId}
+        setNewTaskSubjectId={setNewTaskSubjectId}
+        newTaskCategory={newTaskCategory}
+        setNewTaskCategory={setNewTaskCategory}
+        newRepeatCategory={newRepeatCategory}
+        setNewRepeatCategory={setNewRepeatCategory}
+        newRepeatDays={newRepeatDays}
+        setNewRepeatDays={setNewRepeatDays}
+        newRepeatStartDate={newRepeatStartDate}
+        setNewRepeatStartDate={setNewRepeatStartDate}
+        newTaskStartTime={newTaskStartTime}
+        onChangeStartTime={(nextStart) => {
+          manualAddTimeRef.current = true;
+          setNewTaskStartTime(nextStart);
+          if (addMode === 'subject') {
+            setNewSubjEndTime(
+              preserveDurationOnStartShift(
+                nextStart,
+                newTaskStartTime,
+                newSubjEndTime,
+                45
+              )
+            );
+          } else {
+            setNewTaskEndTime(
+              preserveDurationOnStartShift(
+                nextStart,
+                newTaskStartTime,
+                newTaskEndTime,
+                addMode === 'repeating' ? 60 : newTaskCategory === 'Break' ? 15 : 50
+              )
+            );
+          }
+        }}
+        newTaskEndTime={newTaskEndTime}
+        onChangeTaskEndTime={(nextEnd) => {
+          manualAddTimeRef.current = true;
+          setNewTaskEndTime(nextEnd);
+        }}
+        onApplyDurationPreset={(mins) => {
+          manualAddTimeRef.current = true;
+          const nextEnd = shiftHHMM(newTaskStartTime, mins);
+          if (addMode === 'subject') {
+            manualEndOverrideRef.current = true;
+            setNewSubjEndTime(nextEnd);
+          } else {
+            setNewTaskEndTime(nextEnd);
+          }
+        }}
+        newSubjId={newSubjId}
+        onSelectLessonSubject={(sId) => {
+          setNewSubjId(sId);
+          setNewLessonId('');
+          setNewPartId('');
+          cancelPendingVideoLookup();
+          if (!manualAddTimeRef.current) {
+            setNewSubjEndTime(shiftHHMM(newTaskStartTime, 45));
+          }
+        }}
+        newLessonId={newLessonId}
+        onSelectLesson={(lId) => {
+          setNewLessonId(lId);
+          const chosen = lessons.find((l) => l.id === lId);
+          const parts = chosen?.parts || [];
+          const firstUnwatched = parts.find((p) => !p.watched);
+          const initialPart = firstUnwatched || parts[0];
+          const initialPartId = initialPart ? initialPart.id : '';
+          setNewPartId(initialPartId);
+          setNewSubjStudied(initialPart ? !!initialPart.watched : false);
+          setNewSubjConfidence(chosen?.confidence || '');
+          resolveVideoDurationForPart(lId, initialPart, 'add', {
+            fallbackToDefaultEnd: true,
+          });
+        }}
+        newPartId={newPartId}
+        onSelectPart={(pId) => {
+          setNewPartId(pId);
+          const chosen = lessons.find((l) => l.id === newLessonId);
+          const pObj = (chosen?.parts || []).find((p) => p.id === pId);
+          if (pObj) {
+            setNewSubjStudied(pObj.watched);
+          }
+          resolveVideoDurationForPart(newLessonId, pObj, 'add', {
+            fallbackToDefaultEnd: true,
+          });
+        }}
+        newSubjEndTime={newSubjEndTime}
+        onChangeSubjEndTime={(nextEnd) => {
+          manualAddTimeRef.current = true;
+          manualEndOverrideRef.current = true;
+          setNewSubjEndTime(nextEnd);
+        }}
+        newSubjStudied={newSubjStudied}
+        setNewSubjStudied={setNewSubjStudied}
+        newSubjConfidence={newSubjConfidence}
+        setNewSubjConfidence={setNewSubjConfidence}
+        videoLookupState={videoLookupState}
+        onRefreshVideoDuration={(lId, partObj) =>
+          resolveVideoDurationForPart(lId, partObj, 'add', { forceRefresh: true })
+        }
+        onOpenCurriculumSubject={(sId) => openSubject(sId)}
+        getDurationMinutesFromRange={getDurationMinutesFromRange}
+        formatTimeRangeSummary={(startHHMM, durMins) => {
+          const mins = parseStartTimeToMinutes(startHHMM);
+          return mins !== null ? formatTimeRange12h(mins, durMins) : '';
+        }}
+        onSubmit={handleCreateTask}
+      />
 
       {/* Task Action Sheet Modal */}
       <SpringModal
@@ -4360,23 +4330,27 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     </p>
                   </div>
                 </div>
-                <button
+                <motion.button
                   type="button"
                   onClick={closeOverlay}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                  transition={IOS_TAP_SPRING}
                   className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                   aria-label="Close"
                 >
                   <X size={18} />
-                </button>
+                </motion.button>
               </div>
 
               <div className="flex flex-col gap-2">
                 {/* Quick Toggle: Watched / Done (hidden for auto-completing Break cards) */}
                 {!liveActionTask.isBreak && (
-                  <button
+                  <motion.button
                     type="button"
                     onClick={(e) => handleToggleTask(liveActionTask, e.currentTarget)}
-                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
                   >
                     <div
                       className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
@@ -4402,11 +4376,11 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         {isWatched ? 'Tap to mark incomplete' : 'Tap to complete this task'}
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 )}
 
                 {safeActionVideoLink && (
-                  <a
+                  <motion.a
                     href={safeActionVideoLink}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -4415,7 +4389,9 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       triggerHaptic('light');
                       closeOverlay();
                     }}
-                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
                   >
                     <div
                       className="w-9 h-9 rounded-xl border flex items-center justify-center flex-shrink-0 transition-colors"
@@ -4433,18 +4409,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         Watch lesson part in a new tab
                       </div>
                     </div>
-                  </a>
+                  </motion.a>
                 )}
 
                 {liveActionTask.source !== 'revisit' && (
-                  <button
+                  <motion.button
                     type="button"
                     onClick={() => {
                       playUiSound('tap');
                       triggerHaptic('light');
                       handleOpenEditModal();
                     }}
-                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
                   >
                     <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
                       <Pencil size={16} />
@@ -4455,18 +4433,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         Modify time, duration, or details
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 )}
 
                 {liveActionTask.source !== 'revisit' && (
-                  <button
+                  <motion.button
                     type="button"
                     onClick={() => {
                       playUiSound('tap');
                       triggerHaptic('light');
                       openOverlay('calendar-task-delete', liveActionTask);
                     }}
-                    className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#DC2626]/25 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/50 text-left transition-colors cursor-pointer group"
                   >
                     <div className="w-9 h-9 rounded-xl bg-[#DC2626]/10 text-[#DC2626] flex items-center justify-center flex-shrink-0 group-hover:bg-[#DC2626] group-hover:text-[#FFFDF9] transition-colors">
                       <Trash2 size={16} />
@@ -4477,22 +4457,97 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                         Remove from agenda
                       </div>
                     </div>
-                  </button>
+                  </motion.button>
                 )}
               </div>
 
               <div className="mt-4 pt-2 border-t border-[#EFECE6]">
-                <button
+                <motion.button
                   type="button"
                   onClick={closeOverlay}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                  transition={IOS_TAP_SPRING}
                   className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
                 >
                   Cancel
-                </button>
+                </motion.button>
               </div>
             </>
           );
         })()}
+      </SpringModal>
+
+      {/* Edit Repeating Scope Picker Modal */}
+      <SpringModal
+        isOpen={!!editScopePromptTask}
+        onClose={() => setEditScopePromptTask(null)}
+        panelClassName="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9]"
+      >
+        {editScopePromptTask && (
+          <>
+            <div className="flex items-start gap-3 mb-4">
+              <div className="p-2.5 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex-shrink-0">
+                <Repeat size={18} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-sans text-base font-bold text-[#181715] m-0">
+                  Edit repeating item
+                </h3>
+                <p className="text-xs font-sans text-[#78716C] mt-1 leading-relaxed truncate m-0">
+                  {editScopePromptTask.title}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <motion.button
+                type="button"
+                onClick={() => {
+                  const t = editScopePromptTask;
+                  setEditScopePromptTask(null);
+                  openEditModalWithScope(t, 'single');
+                }}
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-full p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+              >
+                <div className="font-sans font-bold text-sm text-[#181715]">This day only</div>
+                <div className="text-xs font-sans text-[#78716C] mt-0.5">
+                  Change time or details without affecting other weeks
+                </div>
+              </motion.button>
+
+              <motion.button
+                type="button"
+                onClick={() => {
+                  const t = editScopePromptTask;
+                  setEditScopePromptTask(null);
+                  openEditModalWithScope(t, 'series');
+                }}
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-full p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+              >
+                <div className="font-sans font-bold text-sm text-[#181715]">Entire series</div>
+                <div className="text-xs font-sans text-[#78716C] mt-0.5">
+                  Update weekdays, time, or title for every week
+                </div>
+              </motion.button>
+            </div>
+
+            <div className="mt-4 pt-2 border-t border-[#EFECE6]">
+              <motion.button
+                type="button"
+                onClick={() => setEditScopePromptTask(null)}
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
+                className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
+              >
+                Cancel
+              </motion.button>
+            </div>
+          </>
+        )}
       </SpringModal>
 
       {/* Edit Task Modal */}
@@ -4505,17 +4560,29 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
           <>
             <div className="flex justify-between items-center mb-4">
               <div className="flex items-center gap-2">
-                <Pencil size={18} className="text-[#181715]" />
-                <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Task</h3>
+                {editScope === 'series' && modalActionTask.recurringId ? (
+                  <Repeat size={18} className="text-[#181715]" />
+                ) : (
+                  <Pencil size={18} className="text-[#181715]" />
+                )}
+                <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">
+                  {editScope === 'series' && modalActionTask.recurringId
+                    ? 'Edit Repeating Series'
+                    : modalActionTask.recurringId
+                    ? 'Edit This Day'
+                    : 'Edit Task'}
+                </h3>
               </div>
-              <button
+              <motion.button
                 type="button"
                 onClick={closeOverlay}
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
                 aria-label="Close"
               >
                 <X size={18} />
-              </button>
+              </motion.button>
             </div>
 
             <form onSubmit={handleSaveEditTask} className="space-y-3.5">
@@ -4837,6 +4904,57 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                       </div>
                     </div>
 
+                    {editScope === 'series' && modalActionTask.recurringId && (
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="block text-[11px] font-sans font-bold text-[#78716C] uppercase tracking-wider">
+                            Repeats every week
+                          </label>
+                          <span className="text-[11px] font-sans font-medium text-[#57534E]">
+                            {editRepeatDays.length > 0
+                              ? formatWeekdaysShort(editRepeatDays)
+                              : 'Select a day'}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-7 gap-1.5">
+                          {WEEKDAY_OPTIONS.map((day) => {
+                            const selected = editRepeatDays.includes(day.value);
+                            return (
+                              <motion.button
+                                key={day.value}
+                                type="button"
+                                aria-pressed={selected}
+                                aria-label={day.label}
+                                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                                transition={IOS_TAP_SPRING}
+                                onClick={() => {
+                                  playUiSound('tap');
+                                  triggerHaptic('light');
+                                  setEditRepeatDays((prev) =>
+                                    prev.includes(day.value)
+                                      ? prev.filter((d) => d !== day.value)
+                                      : [...prev, day.value]
+                                  );
+                                }}
+                                className={`min-h-[40px] rounded-xl text-xs font-sans font-bold transition-colors cursor-pointer border ${
+                                  selected
+                                    ? 'bg-[#181715] border-[#181715] text-[#FFFDF9]'
+                                    : 'bg-[#F6F4EF] border-[#E4E0D8] text-[#57534E] hover:border-[#181715]/40'
+                                }`}
+                              >
+                                {day.short}
+                              </motion.button>
+                            );
+                          })}
+                        </div>
+                        {editRepeatDays.length === 0 && (
+                          <p className="text-[11px] font-sans font-semibold text-[#DC2626] mt-1 mb-0">
+                            Pick at least one weekday
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     <div>
                       <div className="grid grid-cols-2 gap-3">
                         <div>
@@ -4899,7 +5017,10 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
                     type="submit"
                     disabled={
                       getDurationMinutesFromRange(editStartTime, editEndTime) === null ||
-                      (modalActionTask.source === 'hour' && !editTaskTitle.trim())
+                      (modalActionTask.source === 'hour' && !editTaskTitle.trim()) ||
+                      (editScope === 'series' &&
+                        Boolean(modalActionTask.recurringId) &&
+                        editRepeatDays.length === 0)
                     }
                     className="sk-compact sk-primary-solid"
                   >
@@ -4925,32 +5046,90 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
               </div>
               <div>
                 <h3 className="font-sans text-base font-bold text-[#181715] m-0">
-                  Delete Task?
+                  {modalActionTask.recurringId ? 'Delete repeating item?' : 'Delete Task?'}
                 </h3>
                 <p className="text-xs font-sans text-[#78716C] mt-1.5 leading-relaxed">
-                  Remove <strong className="text-[#181715] font-semibold">{modalActionTask.title}</strong> from this day&apos;s agenda?
+                  {modalActionTask.recurringId ? (
+                    <>
+                      Choose whether to skip{' '}
+                      <strong className="text-[#181715] font-semibold">
+                        {modalActionTask.title}
+                      </strong>{' '}
+                      just on this day or remove the entire weekly series.
+                    </>
+                  ) : (
+                    <>
+                      Remove{' '}
+                      <strong className="text-[#181715] font-semibold">
+                        {modalActionTask.title}
+                      </strong>{' '}
+                      from this day&apos;s agenda?
+                    </>
+                  )}
                 </p>
                 <p className="text-[11px] font-sans text-[#78716C] mt-1 leading-relaxed">
-                  Completed study progress in your Curriculum will remain intact.
+                  {modalActionTask.recurringId
+                    ? 'Past days you already checked off remain saved in your study stats.'
+                    : 'Completed study progress in your Curriculum will remain intact.'}
                 </p>
               </div>
             </div>
 
-            <div className="flex gap-2.5 justify-end mt-5">
-              <AppButton
-                variant="secondary"
-                onClick={closeOverlay}
-                className="sk-compact"
-              >
-                Cancel
-              </AppButton>
-              <AppButton
-                onClick={handleConfirmDelete}
-                className="sk-compact sk-danger"
-              >
-                Delete
-              </AppButton>
-            </div>
+            {modalActionTask.recurringId ? (
+              <div className="space-y-2 mt-4">
+                <motion.button
+                  type="button"
+                  onClick={() => handleConfirmDelete('single')}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                  transition={IOS_TAP_SPRING}
+                  className="w-full p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer"
+                >
+                  <div className="font-sans font-bold text-sm text-[#181715]">This day only</div>
+                  <div className="text-xs font-sans text-[#78716C] mt-0.5">
+                    Skip just this occurrence, keep other weeks
+                  </div>
+                </motion.button>
+                <motion.button
+                  type="button"
+                  onClick={() => handleConfirmDelete('series')}
+                  whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                  transition={IOS_TAP_SPRING}
+                  className="w-full p-3 rounded-xl border border-[#DC2626]/30 bg-[#FFFDF9] hover:bg-[#DC2626]/5 hover:border-[#DC2626]/60 text-left transition-colors cursor-pointer"
+                >
+                  <div className="font-sans font-bold text-sm text-[#DC2626]">Entire series</div>
+                  <div className="text-xs font-sans text-[#DC2626]/80 mt-0.5">
+                    Stop repeating every week
+                  </div>
+                </motion.button>
+                <div className="pt-1">
+                  <motion.button
+                    type="button"
+                    onClick={closeOverlay}
+                    whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                    transition={IOS_TAP_SPRING}
+                    className="w-full min-h-[40px] py-2 text-center text-xs font-sans font-semibold text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </motion.button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex gap-2.5 justify-end mt-5">
+                <AppButton
+                  variant="secondary"
+                  onClick={closeOverlay}
+                  className="sk-compact"
+                >
+                  Cancel
+                </AppButton>
+                <AppButton
+                  onClick={() => handleConfirmDelete('single')}
+                  className="sk-compact sk-danger"
+                >
+                  Delete
+                </AppButton>
+              </div>
+            )}
           </>
         )}
       </SpringModal>

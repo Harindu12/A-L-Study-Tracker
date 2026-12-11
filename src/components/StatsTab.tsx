@@ -1,9 +1,15 @@
 import React, { useState, useMemo } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useStore } from '../store';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
 import { AppButton, AppProgressBar } from './ui/Controls';
-import { RollingNumber, SpringModal } from './ui/MotionPrimitives';
+import {
+  IOS_TAP_SPRING,
+  RollingNumber,
+  SpringModal,
+  StaggerItem,
+} from './ui/MotionPrimitives';
 import { todayStr, mondayOf, addDays } from '../utils';
 import { getSubjectColorById } from '../utils/colors';
 import {
@@ -54,6 +60,7 @@ export const StatsTab: React.FC = () => {
   const { subjects, lessons, dailyEntries, revisits, examDate, updateSubject } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
   const { showToast } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const [customTargets, setCustomTargets] = useState<Record<string, number>>(() => {
     try {
@@ -358,98 +365,104 @@ export const StatsTab: React.FC = () => {
 
         {/* Mobile & Tablet (< 1024px): Unified Hairline-Divided Sheet (eliminates 2+1 orphan card gap) */}
         <div className="lg:hidden bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
-          {subjectPaces.map((sp) => {
+          {subjectPaces.map((sp, idx) => {
             const pacePct = Math.min(
               100,
               Math.round((sp.actualProgress / Math.max(1, sp.weeklyTarget)) * 100)
             );
             return (
-              <div key={sp.id} className="px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col gap-2.5">
-                {/* Row Top: Icon + Subject & Status on left, Tabular Ratio on right */}
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border"
-                      style={{
-                        backgroundColor: `${sp.accentColor}16`,
-                        borderColor: `${sp.accentColor}30`,
-                        color: sp.accentColor,
-                      }}
-                      title={sp.name}
-                    >
-                      {getSubjectIcon(sp.name)}
-                    </div>
+              <StaggerItem key={sp.id} index={idx}>
+                <div className="px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col gap-2.5">
+                  {/* Row Top: Icon + Subject & Status on left, Tabular Ratio on right */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 border"
+                        style={{
+                          backgroundColor: `${sp.accentColor}16`,
+                          borderColor: `${sp.accentColor}30`,
+                          color: sp.accentColor,
+                        }}
+                        title={sp.name}
+                      >
+                        {getSubjectIcon(sp.name)}
+                      </div>
 
-                    <div className="min-w-0">
-                      <h3 className="font-sans font-bold text-sm text-[#181715] truncate m-0 leading-snug">
-                        {sp.name}
-                      </h3>
-                      <div className="inline-flex items-center gap-1.5 mt-0.5">
-                        <span
-                          className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
-                            sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
-                          }`}
-                          title={
-                            sp.isOnTrack
-                              ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
-                              : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
-                          }
-                        >
-                          {sp.isOnTrack ? <Check size={11} strokeWidth={2.75} /> : <Clock size={11} />}
-                          <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
-                        </span>
+                      <div className="min-w-0">
+                        <h3 className="font-sans font-bold text-sm text-[#181715] truncate m-0 leading-snug">
+                          {sp.name}
+                        </h3>
+                        <div className="inline-flex items-center gap-1.5 mt-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
+                              sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
+                            }`}
+                            title={
+                              sp.isOnTrack
+                                ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
+                                : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
+                            }
+                          >
+                            {sp.isOnTrack ? <Check size={11} strokeWidth={2.75} /> : <Clock size={11} />}
+                            <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-baseline gap-1 flex-shrink-0 tabular-nums">
-                    <span className="font-sans text-2xl font-extrabold text-[#181715] tracking-tight leading-none">
-                      <RollingNumber value={sp.actualProgress} />
-                    </span>
-                    <span className="font-sans text-sm font-bold text-[#78716C] leading-none">
-                      / {sp.weeklyTarget}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Progress Bar */}
-                <AppProgressBar percentage={pacePct} color={sp.accentColor} className="py-1" />
-
-                {/* Row Footer: Target Edit & Reset / Remaining */}
-                <div className="flex items-center justify-between gap-2 text-xs font-sans">
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditTarget(sp)}
-                      className="min-h-[36px] -my-1.5 inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group"
-                      title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
-                    >
-                      <span className="tabular-nums">
-                        Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
-                        {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                    <div className="flex items-baseline gap-1 flex-shrink-0 tabular-nums">
+                      <span className="font-sans text-2xl font-extrabold text-[#181715] tracking-tight leading-none">
+                        <RollingNumber value={sp.actualProgress} />
                       </span>
-                      {!sp.isOverridden && (
-                        <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
-                      )}
-                    </button>
+                      <span className="font-sans text-sm font-bold text-[#78716C] leading-none">
+                        / {sp.weeklyTarget}
+                      </span>
+                    </div>
                   </div>
 
-                  {sp.isOverridden ? (
-                    <button
-                      type="button"
-                      onClick={() => handleResetTarget(sp.id)}
-                      className="min-h-[36px] px-2 -mr-2 -my-1.5 text-[11px] text-[#78716C] hover:text-[#181715] underline underline-offset-2 cursor-pointer select-none"
-                      title={`Reset to auto-calculated pace (${sp.autoTarget}/wk)`}
-                    >
-                      Reset
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-[#78716C] tabular-nums">
-                      {sp.totalRemainingParts} left
-                    </span>
-                  )}
+                  {/* Progress Bar */}
+                  <AppProgressBar percentage={pacePct} color={sp.accentColor} className="py-1" />
+
+                  {/* Row Footer: Target Edit & Reset / Remaining */}
+                  <div className="flex items-center justify-between gap-2 text-xs font-sans">
+                    <div className="inline-flex items-center gap-1.5">
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={() => handleOpenEditTarget(sp)}
+                        className="min-h-[36px] -my-1.5 inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group"
+                        title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
+                      >
+                        <span className="tabular-nums">
+                          Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
+                          {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                        </span>
+                        {!sp.isOverridden && (
+                          <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
+                        )}
+                      </motion.button>
+                    </div>
+
+                    {sp.isOverridden ? (
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={() => handleResetTarget(sp.id)}
+                        className="min-h-[36px] px-2 -mr-2 -my-1.5 text-[11px] text-[#78716C] hover:text-[#181715] underline underline-offset-2 cursor-pointer select-none"
+                        title={`Reset to auto-calculated pace (${sp.autoTarget}/wk)`}
+                      >
+                        Reset
+                      </motion.button>
+                    ) : (
+                      <span className="text-[11px] text-[#78716C] tabular-nums">
+                        {sp.totalRemainingParts} left
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </StaggerItem>
             );
           })}
         </div>
@@ -464,103 +477,106 @@ export const StatsTab: React.FC = () => {
               : 'lg:grid-cols-3'
           }`}
         >
-          {subjectPaces.map((sp) => {
+          {subjectPaces.map((sp, idx) => {
             const pacePct = Math.min(
               100,
               Math.round((sp.actualProgress / Math.max(1, sp.weeklyTarget)) * 100)
             );
             return (
-              <div
-                key={sp.id}
-                className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl p-4 shadow-[0_1px_2px_rgba(24,23,21,0.03)] hover:border-[#CBC5B9] transition-colors flex flex-col justify-between min-h-[164px]"
-              >
-                {/* Top row: Subject icon + Unboxed Pace Indicator */}
-                <div className="flex items-center justify-between gap-2">
-                  <div
-                    className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 border"
-                    style={{
-                      backgroundColor: `${sp.accentColor}16`,
-                      borderColor: `${sp.accentColor}30`,
-                      color: sp.accentColor,
-                    }}
-                    title={sp.name}
-                  >
-                    {getSubjectIcon(sp.name)}
-                  </div>
-
-                  {/* Unboxed status label with explicit icon + tooltip */}
-                  <div className="inline-flex items-center gap-1.5 flex-shrink-0">
-                    <span
-                      className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
-                        sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
-                      }`}
-                      title={
-                        sp.isOnTrack
-                          ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
-                          : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
-                      }
+              <StaggerItem key={sp.id} index={idx} className="h-full">
+                <div className="h-full bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl p-4 shadow-[0_1px_2px_rgba(24,23,21,0.03)] hover:border-[#CBC5B9] transition-colors flex flex-col justify-between min-h-[164px]">
+                  {/* Top row: Subject icon + Unboxed Pace Indicator */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 border"
+                      style={{
+                        backgroundColor: `${sp.accentColor}16`,
+                        borderColor: `${sp.accentColor}30`,
+                        color: sp.accentColor,
+                      }}
+                      title={sp.name}
                     >
-                      {sp.isOnTrack ? <Check size={12} strokeWidth={2.75} /> : <Clock size={12} />}
-                      <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
-                    </span>
-                  </div>
-                </div>
+                      {getSubjectIcon(sp.name)}
+                    </div>
 
-                {/* Middle: Subject Name + Focal Tabular Metric + Color Track */}
-                <div className="mt-3">
-                  <h3 className="font-sans font-semibold text-xs text-[#57534E] truncate m-0">
-                    {sp.name}
-                  </h3>
-                  <div className="flex items-baseline gap-1 mt-1 tabular-nums">
-                    <span className="font-sans text-3xl sm:text-[2.1rem] font-extrabold text-[#181715] tracking-tight leading-none">
-                      <RollingNumber value={sp.actualProgress} />
-                    </span>
-                    <span className="font-sans text-base sm:text-lg font-bold text-[#78716C] leading-none">
-                      / {sp.weeklyTarget}
-                    </span>
-                  </div>
-                  <AppProgressBar
-                    percentage={pacePct}
-                    color={sp.accentColor}
-                    className="mt-2.5 py-0.5"
-                  />
-                </div>
-
-                {/* Footer: Editable Target */}
-                <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between gap-2 text-xs font-sans">
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => handleOpenEditTarget(sp)}
-                      className="inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group min-h-[28px]"
-                      title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
-                    >
-                      <span className="tabular-nums">
-                        Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
-                        {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                    {/* Unboxed status label with explicit icon + tooltip */}
+                    <div className="inline-flex items-center gap-1.5 flex-shrink-0">
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-sans font-semibold ${
+                          sp.isOnTrack ? 'text-[#16A34A]' : 'text-[#D97706]'
+                        }`}
+                        title={
+                          sp.isOnTrack
+                            ? `On track (done ${sp.actualProgress} >= expected ${sp.expectedPace.toFixed(1)})`
+                            : `Behind pace (done ${sp.actualProgress} < expected ${sp.expectedPace.toFixed(1)})`
+                        }
+                      >
+                        {sp.isOnTrack ? <Check size={12} strokeWidth={2.75} /> : <Clock size={12} />}
+                        <span>{sp.isOnTrack ? 'On track' : 'Behind'}</span>
                       </span>
-                      {!sp.isOverridden && (
-                        <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
-                      )}
-                    </button>
+                    </div>
                   </div>
 
-                  {sp.isOverridden ? (
-                    <button
-                      type="button"
-                      onClick={() => handleResetTarget(sp.id)}
-                      className="text-[11px] text-[#78716C] hover:text-[#181715] underline underline-offset-2 cursor-pointer select-none min-h-[28px]"
-                      title={`Reset to auto-calculated pace (${sp.autoTarget}/wk)`}
-                    >
-                      Reset
-                    </button>
-                  ) : (
-                    <span className="text-[11px] text-[#78716C] tabular-nums">
-                      {sp.totalRemainingParts} left
-                    </span>
-                  )}
+                  {/* Middle: Subject Name + Focal Tabular Metric + Color Track */}
+                  <div className="mt-3">
+                    <h3 className="font-sans font-semibold text-xs text-[#57534E] truncate m-0">
+                      {sp.name}
+                    </h3>
+                    <div className="flex items-baseline gap-1 mt-1 tabular-nums">
+                      <span className="font-sans text-3xl sm:text-[2.1rem] font-extrabold text-[#181715] tracking-tight leading-none">
+                        <RollingNumber value={sp.actualProgress} />
+                      </span>
+                      <span className="font-sans text-base sm:text-lg font-bold text-[#78716C] leading-none">
+                        / {sp.weeklyTarget}
+                      </span>
+                    </div>
+                    <AppProgressBar
+                      percentage={pacePct}
+                      color={sp.accentColor}
+                      className="mt-2.5 py-0.5"
+                    />
+                  </div>
+
+                  {/* Footer: Editable Target */}
+                  <div className="mt-3 pt-2.5 border-t border-[#EFECE6] flex items-center justify-between gap-2 text-xs font-sans">
+                    <div className="inline-flex items-center gap-1.5">
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={() => handleOpenEditTarget(sp)}
+                        className="inline-flex items-center gap-1.5 text-[#78716C] hover:text-[#181715] transition-colors cursor-pointer select-none group min-h-[28px]"
+                        title={`Tap to override weekly target (${sp.totalRemainingParts} parts left ÷ ${weeksRemaining}w)`}
+                      >
+                        <span className="tabular-nums">
+                          Target <strong className="text-[#181715]">{sp.weeklyTarget}/wk</strong>
+                          {sp.isOverridden && <span className="text-[#78716C] font-normal"> · Custom</span>}
+                        </span>
+                        {!sp.isOverridden && (
+                          <Pencil size={11} className="text-[#78716C] opacity-60 group-hover:opacity-100" />
+                        )}
+                      </motion.button>
+                    </div>
+
+                    {sp.isOverridden ? (
+                      <motion.button
+                        type="button"
+                        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                        transition={IOS_TAP_SPRING}
+                        onClick={() => handleResetTarget(sp.id)}
+                        className="text-[11px] text-[#78716C] hover:text-[#181715] underline underline-offset-2 cursor-pointer select-none min-h-[28px]"
+                        title={`Reset to auto-calculated pace (${sp.autoTarget}/wk)`}
+                      >
+                        Reset
+                      </motion.button>
+                    ) : (
+                      <span className="text-[11px] text-[#78716C] tabular-nums">
+                        {sp.totalRemainingParts} left
+                      </span>
+                    )}
+                  </div>
                 </div>
-              </div>
+              </StaggerItem>
             );
           })}
         </div>
@@ -724,17 +740,27 @@ export const StatsTab: React.FC = () => {
               </div>
 
               <div className="flex-1 max-w-[250px] grid grid-cols-7 gap-1 sm:gap-1.5 text-center items-end">
-                {weekBarData.map((day) => (
+                {weekBarData.map((day, dayIdx) => (
                   <div key={day.date} className="flex flex-col items-center select-none">
                     <div className="h-12 w-full flex items-end justify-center pb-1">
                       {day.minutes > 0 ? (
                         <div
                           style={{ height: `${day.heightPercent}%` }}
-                          className={`relative w-2.5 sm:w-3 rounded-full transition-all duration-300 ${
-                            day.isToday ? 'bg-[#181715]' : 'bg-[#57534E]'
-                          }`}
+                          className="relative w-2.5 sm:w-3"
                           title={`${day.fullName}: ${day.minutes} min studied${day.isToday ? ' · Today' : ''}`}
                         >
+                          <motion.div
+                            initial={prefersReduced ? false : { scaleY: 0 }}
+                            animate={{ scaleY: 1 }}
+                            transition={
+                              prefersReduced
+                                ? { duration: 0 }
+                                : { type: 'spring', stiffness: 280, damping: 26, delay: dayIdx * 0.03 }
+                            }
+                            className={`w-full h-full rounded-full origin-bottom ${
+                              day.isToday ? 'bg-[#181715]' : 'bg-[#57534E]'
+                            }`}
+                          />
                           <span className="absolute -top-4 left-1/2 -translate-x-1/2 text-[8.5px] sm:text-[9px] font-sans font-medium text-[#78716C] leading-none whitespace-nowrap pointer-events-none tabular-nums">
                             {day.label}
                           </span>
@@ -778,14 +804,16 @@ export const StatsTab: React.FC = () => {
               <h3 className="font-sans font-extrabold text-base text-[#181715] m-0">
                 Override Weekly Target
               </h3>
-              <button
+              <motion.button
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={closeOverlay}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] cursor-pointer"
                 aria-label="Close"
               >
                 <X size={18} />
-              </button>
+              </motion.button>
             </div>
 
             <div className="space-y-1.5">

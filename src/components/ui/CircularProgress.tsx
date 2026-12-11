@@ -60,7 +60,7 @@ export const CircularProgress: React.FC<CircularProgressProps> = ({
             strokeDasharray={circumference} 
             strokeDashoffset={strokeDashoffset} 
             strokeLinecap="round" 
-            className="transition-all duration-500 ease-out"
+            className="transition-[stroke-dashoffset,stroke] duration-500 ease-out"
           />
         </svg>
         <div className="absolute flex flex-col items-center justify-center text-center px-1">

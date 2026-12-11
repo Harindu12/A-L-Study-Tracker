@@ -1,10 +1,18 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Lesson, LessonPart } from '../../types';
 import { useStore } from '../../store';
 import { useNavigation } from '../../navigation';
 import { useSakugaFeedback } from '../../sakugaFeedback';
 import { AppButton, AppCheckbox, AppInput, AppRadioGroup } from '../ui/Controls';
-import { SpringModal, SmoothAccordion, RollingRatio } from '../ui/MotionPrimitives';
+import {
+  IOS_BOUNCE_SPRING,
+  IOS_TAP_SPRING,
+  RollingRatio,
+  SmoothAccordion,
+  SpringModal,
+  StaggerItem,
+} from '../ui/MotionPrimitives';
 import { getSubjectColorById } from '../../utils/colors';
 import {
   parseTelegramPost,
@@ -47,6 +55,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   const { subjects, updateLesson, updateLessonParts, deleteLesson, markLessonDone, dailyEntries, saveDailyEntry } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
   const { triggerCompletionVfx, showToast, playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
   const accentColor = getSubjectColorById(lesson.subjectId, subjects);
 
   const [newPartName, setNewPartName] = useState('');
@@ -545,17 +554,21 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   return (
     <>
       <div
-        onClick={handleCardClick}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        onMouseDown={handleMouseDown}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseLeave}
-        className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] transition-colors cursor-pointer select-none overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]"
+        className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] transition-colors select-none overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]"
       >
         {/* Collapsed Card Main Row */}
-        <div className="p-4 sm:p-4.5 flex items-center justify-between gap-3 sm:gap-3.5">
+        <motion.div
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
+          onClick={handleCardClick}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          onMouseDown={handleMouseDown}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={handleMouseLeave}
+          className="p-4 sm:p-4.5 flex items-center justify-between gap-3 sm:gap-3.5 cursor-pointer"
+        >
           {/* Left Square Badge */}
           <div
             className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors tabular-nums border"
@@ -599,8 +612,10 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
 
           {/* Explicit Options Menu + Expand Chevron */}
           <div className="flex items-center gap-1 flex-shrink-0">
-            <button
+            <motion.button
               type="button"
+              whileTap={prefersReduced ? undefined : { scale: 0.92 }}
+              transition={IOS_TAP_SPRING}
               onClick={(e) => {
                 e.stopPropagation();
                 openOverlay('curriculum-lesson-menu', { lessonId: lesson.id });
@@ -610,7 +625,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               className="w-9 h-9 rounded-xl flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer"
             >
               <MoreHorizontal size={16} />
-            </button>
+            </motion.button>
 
             <div className="text-[#78716C] pl-0.5">
               <ChevronDown
@@ -622,7 +637,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               />
             </div>
           </div>
-        </div>
+        </motion.div>
 
         {/* Expanded Flat Checklist of Parts */}
         <SmoothAccordion isOpen={isExpanded}>
@@ -682,8 +697,9 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   const safeVideoLink = isValidHttpUrl(part.videoLink) ? part.videoLink!.trim() : '';
 
                   return (
-                    <div
+                    <StaggerItem
                       key={part.id}
+                      index={index}
                       className={`px-3 sm:px-4 py-2.5 flex items-start gap-2.5 transition-colors ${
                         isPartComplete
                           ? 'bg-[#FAF9F5]/80 hover:bg-[#F5F3EC]'
@@ -693,12 +709,15 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                       {/* Left Unboxed Numeric Index / Done Marker */}
                       <div className="w-6 pt-1.5 flex items-center justify-center flex-shrink-0 select-none">
                         {isPartComplete ? (
-                          <span
+                          <motion.span
+                            initial={prefersReduced ? false : { scale: 0.72 }}
+                            animate={{ scale: 1 }}
+                            transition={prefersReduced ? { duration: 0 } : IOS_BOUNCE_SPRING}
                             className="w-5 h-5 rounded-md bg-[#16A34A]/12 text-[#16A34A] flex items-center justify-center"
                             title="Completed"
                           >
                             <Check size={12} strokeWidth={3} />
-                          </span>
+                          </motion.span>
                         ) : (
                           <span className="font-sans font-bold text-[11px] text-[#78716C] tabular-nums leading-5">
                             {String(index + 1).padStart(2, '0')}
@@ -787,17 +806,19 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                           stopPropagation
                         />
 
-                        <button
+                        <motion.button
                           type="button"
+                          whileTap={prefersReduced ? undefined : { scale: 0.92 }}
+                          transition={IOS_TAP_SPRING}
                           onClick={() => openPartOptions(part)}
                           title="Edit or delete part"
                           aria-label={`Options for ${part.name}`}
                           className="w-8 sm:w-9 h-11 rounded-xl flex items-center justify-center text-[#A8A29E] hover:text-[#181715] hover:bg-[#EFECE6] transition-colors cursor-pointer"
                         >
                           <MoreHorizontal size={15} />
-                        </button>
+                        </motion.button>
                       </div>
-                    </div>
+                    </StaggerItem>
                   );
                 })}
               </div>
@@ -880,28 +901,32 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               </p>
             </div>
           </div>
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={closeOverlay}
             className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
             aria-label="Close"
           >
             <X size={18} />
-          </button>
+          </motion.button>
         </div>
 
         {/* Options */}
         <div className="flex flex-col gap-2 my-2">
           {/* Option 1: Edit Title */}
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={() => {
               playUiSound('tap');
               triggerHaptic('light');
               setEditTitleValue(lesson.name);
               openOverlay('curriculum-lesson-edit', { lessonId: lesson.id });
             }}
-            className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+            className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
           >
             <div className="w-9 h-9 rounded-xl bg-[#F6F4EF] border border-[#E4E0D8] text-[#181715] flex items-center justify-center flex-shrink-0 group-hover:bg-[#181715] group-hover:text-[#FFFDF9] transition-colors">
               <Pencil size={18} />
@@ -914,11 +939,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 Rename this lesson
               </div>
             </div>
-          </button>
+          </motion.button>
 
           {/* Option 2: Mark Done / Mark Incomplete */}
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={(e) => {
               if (isFullyComplete) {
                 playUiSound('tap');
@@ -927,7 +954,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               handleToggleDone(e);
               closeOverlay();
             }}
-            className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
+            className="w-full flex items-center gap-3 p-3 rounded-xl border border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715] text-left transition-colors cursor-pointer group"
           >
             <div
               className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 transition-colors ${
@@ -948,11 +975,13 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   : 'Complete lesson & schedule review reminders'}
               </div>
             </div>
-          </button>
+          </motion.button>
 
           {/* Option 3: Toggle Lesson Past Paper Done */}
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={(e) => {
               if (lesson.pastPaperDone) {
                 playUiSound('tap');
@@ -962,7 +991,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
               closeOverlay();
               handleToggleLessonPastPaper(targetEl);
             }}
-            className={`sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
+            className={`w-full flex items-center gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer group ${
               lesson.pastPaperDone
                 ? 'border-[#CFE3D8] bg-[#EEF6F2]/70 hover:bg-[#EEF6F2]'
                 : 'border-[#E4E0D8] bg-[#FFFDF9] hover:bg-[#F6F4EF] hover:border-[#181715]'
@@ -985,17 +1014,19 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 {lesson.pastPaperDone ? 'Tap to unmark lesson past paper' : 'Track past paper practice for this lesson'}
               </div>
             </div>
-          </button>
+          </motion.button>
 
           {/* Option 4: Delete Lesson */}
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={() => {
               playUiSound('tap');
               triggerHaptic('light');
               openOverlay('curriculum-lesson-delete', { lessonId: lesson.id });
             }}
-            className="sakuga-pressable w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/50 hover:border-red-400 text-left transition-colors cursor-pointer group"
+            className="w-full flex items-center gap-3 p-3 rounded-xl border border-red-200 bg-[#FFFDF9] hover:bg-red-50/50 hover:border-red-400 text-left transition-colors cursor-pointer group"
           >
             <div className="w-9 h-9 rounded-xl bg-red-50 text-red-600 flex items-center justify-center flex-shrink-0 group-hover:bg-red-600 group-hover:text-white transition-colors">
               <Trash2 size={18} />
@@ -1008,7 +1039,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                 Remove lesson and all its parts
               </div>
             </div>
-          </button>
+          </motion.button>
         </div>
 
         {/* Lesson Confidence Picker */}
@@ -1051,14 +1082,16 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
             <Pencil size={18} className="text-[#181715]" />
             <h3 className="font-sans text-lg font-extrabold text-[#181715] m-0">Edit Lesson Title</h3>
           </div>
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
             onClick={closeOverlay}
             className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
             aria-label="Close"
           >
             <X size={18} />
-          </button>
+          </motion.button>
         </div>
 
         <form onSubmit={handleSaveTitle} className="flex flex-col gap-4">
@@ -1149,14 +1182,16 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   </p>
                 </div>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={closeOverlay}
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0 -mr-1"
                 aria-label="Close"
               >
                 <X size={18} />
-              </button>
+              </motion.button>
             </div>
 
             <form onSubmit={handleTelegramImport} noValidate className="flex flex-col flex-1 min-h-0">
@@ -1299,8 +1334,8 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                     )}
 
                     {/* Collapsible Bulk Link Pasting Panel */}
-                    {showBulkLinks && previewTelegramParts.length > 0 && (
-                      <div className="p-3.5 rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] flex-shrink-0 flex flex-col gap-2 shadow-2xs animate-in fade-in duration-150">
+                    <SmoothAccordion isOpen={showBulkLinks && previewTelegramParts.length > 0}>
+                      <div className="p-3.5 rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] flex-shrink-0 flex flex-col gap-2 shadow-2xs">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="text-[11px] font-sans font-bold text-[#181715] uppercase tracking-wider">
                             Paste video links (one per line)
@@ -1335,7 +1370,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                           className="w-full font-sans text-xs p-2.5 rounded-xl border border-[#E4E0D8] bg-[#F6F4EF] text-[#181715] focus:border-[#181715] focus:bg-[#FFFDF9] focus:outline-none resize-y min-h-[72px] max-h-[120px]"
                         />
                       </div>
-                    )}
+                    </SmoothAccordion>
 
                     {previewTelegramParts.length === 0 ? (
                       <div className="flex-1 min-h-[140px] flex flex-col items-center justify-center text-center px-4 gap-2">
@@ -1496,14 +1531,16 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
                   Edit Part
                 </h3>
               </div>
-              <button
+              <motion.button
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={closeOverlay}
                 className="w-9 h-9 flex items-center justify-center text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] rounded-full transition-colors cursor-pointer"
                 aria-label="Close"
               >
                 <X size={18} />
-              </button>
+              </motion.button>
             </div>
 
             <form onSubmit={handleSavePartDetails} className="flex flex-col gap-3.5">

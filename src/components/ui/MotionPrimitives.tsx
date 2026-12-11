@@ -1,7 +1,88 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'motion/react';
 import { useSakugaFeedback } from '../../sakugaFeedback';
+
+export const IOS_SCREEN_SPRING = {
+  type: 'spring' as const,
+  stiffness: 300,
+  damping: 30,
+  mass: 0.9,
+};
+
+export const IOS_TAP_SPRING = {
+  type: 'spring' as const,
+  stiffness: 520,
+  damping: 32,
+  mass: 0.6,
+};
+
+export const IOS_MODAL_SPRING = {
+  type: 'spring' as const,
+  stiffness: 320,
+  damping: 32,
+  mass: 0.9,
+};
+
+export const IOS_BOUNCE_SPRING = {
+  type: 'spring' as const,
+  stiffness: 560,
+  damping: 18,
+};
+
+export function getStaggerItemProps(index: number, prefersReduced: boolean | null) {
+  if (prefersReduced) {
+    return {
+      initial: false as const,
+      animate: { opacity: 1, y: 0 },
+      transition: { duration: 0 },
+    };
+  }
+  const cappedDelay = index < 8 ? index * 0.04 : 0;
+  return {
+    initial: { opacity: 0, y: 12 },
+    animate: { opacity: 1, y: 0 },
+    transition: {
+      type: 'spring' as const,
+      stiffness: 340,
+      damping: 28,
+      delay: cappedDelay,
+    },
+  };
+}
+
+interface StaggerItemProps {
+  index: number;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export const StaggerItem: React.FC<StaggerItemProps> = ({ index, className, children }) => {
+  const prefersReduced = useReducedMotion();
+  const props = getStaggerItemProps(index, prefersReduced);
+  return (
+    <motion.div
+      initial={props.initial}
+      animate={props.animate}
+      transition={props.transition}
+      className={className}
+    >
+      {children}
+    </motion.div>
+  );
+};
+
+interface SpringModalDragContextValue {
+  startDrag: (e: React.PointerEvent) => void;
+}
+
+const SpringModalDragContext = createContext<SpringModalDragContextValue>({
+  startDrag: () => {},
+});
+
+export function useSpringModalDrag() {
+  return useContext(SpringModalDragContext);
+}
 
 interface SpringModalProps {
   isOpen: boolean;
@@ -10,6 +91,7 @@ interface SpringModalProps {
   panelClassName?: string;
   backdropClassName?: string;
   playAudio?: boolean;
+  dragDismissMode?: 'sheet' | 'header' | 'none';
 }
 
 export const SpringModal: React.FC<SpringModalProps> = ({
@@ -19,8 +101,12 @@ export const SpringModal: React.FC<SpringModalProps> = ({
   panelClassName = 'w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] max-h-[90dvh] overflow-y-auto',
   backdropClassName = 'fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs',
   playAudio = true,
+  dragDismissMode = 'sheet',
 }) => {
   const { playUiSound } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
+  const dragControls = useDragControls();
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const prevOpenRef = useRef(isOpen);
 
   useEffect(() => {
@@ -36,7 +122,62 @@ export const SpringModal: React.FC<SpringModalProps> = ({
     prevOpenRef.current = isOpen;
   }, [isOpen, playAudio, playUiSound]);
 
+  const startDrag = (e: React.PointerEvent) => {
+    if (prefersReduced || dragDismissMode === 'none') return;
+    dragControls.start(e);
+  };
+
+  const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (prefersReduced || dragDismissMode !== 'sheet') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      target.closest('input, textarea, select, option, [contenteditable="true"]')
+    ) {
+      return;
+    }
+
+    const panelEl = panelRef.current;
+    if (!panelEl || panelEl.scrollTop > 1) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let decided = false;
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      if (decided) return;
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+
+      if (Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+      decided = true;
+      cleanup();
+
+      if (
+        panelEl.scrollTop <= 1 &&
+        dy > 6 &&
+        Math.abs(dy) > Math.abs(dx)
+      ) {
+        dragControls.start(moveEvent);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', cleanup, { passive: true });
+    window.addEventListener('pointercancel', cleanup, { passive: true });
+  };
+
   if (typeof document === 'undefined') return null;
+
+  const canDrag = !prefersReduced && dragDismissMode !== 'none';
 
   return createPortal(
     <AnimatePresence>
@@ -46,7 +187,7 @@ export const SpringModal: React.FC<SpringModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: 'easeOut' }}
+          transition={prefersReduced ? { duration: 0 } : { duration: 0.18, ease: 'easeOut' }}
           className={backdropClassName}
           onClick={(e) => {
             e.stopPropagation();
@@ -54,20 +195,31 @@ export const SpringModal: React.FC<SpringModalProps> = ({
           }}
         >
           <motion.div
+            ref={panelRef}
             key="spring-modal-panel"
-            initial={{ opacity: 0, y: 26, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 18, scale: 0.98 }}
-            transition={{
-              type: 'spring',
-              stiffness: 440,
-              damping: 34,
-              mass: 0.85,
+            initial={prefersReduced ? { opacity: 1, y: 0 } : { opacity: 0, y: '100%' }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? { opacity: 0, y: 0 } : { opacity: 0, y: '100%' }}
+            transition={prefersReduced ? { duration: 0 } : IOS_MODAL_SPRING}
+            drag={canDrag ? 'y' : false}
+            dragControls={dragControls}
+            dragListener={false}
+            dragConstraints={{ top: 0 }}
+            dragElastic={{ top: 0, bottom: 0.45 }}
+            dragSnapToOrigin
+            onDragEnd={(_, info) => {
+              if (!canDrag) return;
+              if (info.offset.y > 85 || info.velocity.y > 400) {
+                onClose();
+              }
             }}
+            onPointerDown={handleSheetPointerDown}
             className={panelClassName}
             onClick={(e) => e.stopPropagation()}
           >
-            {children}
+            <SpringModalDragContext.Provider value={{ startDrag }}>
+              {children}
+            </SpringModalDragContext.Provider>
           </motion.div>
         </motion.div>
       )}
@@ -87,21 +239,20 @@ export const SmoothAccordion: React.FC<SmoothAccordionProps> = ({
   children,
   className = '',
 }) => {
+  const prefersReduced = useReducedMotion();
+
   return (
     <AnimatePresence initial={false}>
       {isOpen && (
         <motion.div
-          initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
-          animate={{
-            height: 'auto',
-            opacity: 1,
-            transitionEnd: { overflow: 'visible' },
-          }}
-          exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
-          transition={{
-            height: { duration: 0.24, ease: [0.22, 1, 0.36, 1] },
-            opacity: { duration: 0.18, ease: 'easeOut' },
-          }}
+          initial={prefersReduced ? false : { opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={prefersReduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+          transition={
+            prefersReduced
+              ? { duration: 0 }
+              : { type: 'spring', stiffness: 360, damping: 30 }
+          }
           className={className}
         >
           {children}

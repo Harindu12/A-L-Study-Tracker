@@ -1,5 +1,5 @@
 import React from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { HomeTab } from './components/HomeTab';
 import { CalendarTab } from './components/CalendarTab';
 import { StatsTab } from './components/StatsTab';
@@ -9,14 +9,31 @@ import { BottomNav, DesktopNavRail, useQuickAddAction } from './components/Botto
 import { NavigationProvider, useNavigation } from './navigation';
 import { SakugaFeedbackProvider, useSakugaFeedback } from './sakugaFeedback';
 import { AppButton } from './components/ui/Controls';
+import { IOS_SCREEN_SPRING, IOS_TAP_SPRING } from './components/ui/MotionPrimitives';
 import { useStore } from './store';
 import { ArrowLeft, Plus } from 'lucide-react';
 
+const tabSlideVariants = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    x: dir > 0 ? '22%' : '-22%',
+  }),
+  center: {
+    opacity: 1,
+    x: 0,
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    x: dir > 0 ? '-16%' : '16%',
+  }),
+};
+
 function AppContent() {
-  const { tab, setTab, activeSubjectId, closeSubject } = useNavigation();
+  const { tab, setTab, activeSubjectId, closeSubject, tabDirection } = useNavigation();
   const { subjects } = useStore();
   const quickAdd = useQuickAddAction();
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const activeSubject =
     tab === 'lessons' && activeSubjectId
@@ -42,18 +59,20 @@ function AppContent() {
         <header className="md:hidden sticky top-0 z-30 h-[48px] px-4 bg-[#F6F4EF]/94 backdrop-blur-md border-b border-[#E4E0D8]/80 flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeSubject && (
-              <button
+              <motion.button
                 type="button"
+                whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                transition={IOS_TAP_SPRING}
                 onClick={() => {
                   playUiSound('tab');
                   triggerHaptic('light');
                   closeSubject();
                 }}
                 aria-label="Back to Curriculum"
-                className="sakuga-pressable w-9 h-9 -ml-1.5 rounded-xl flex items-center justify-center text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
+                className="w-9 h-9 -ml-1.5 rounded-xl flex items-center justify-center text-[#181715] hover:bg-[#EDEAE2] transition-colors cursor-pointer flex-shrink-0"
               >
                 <ArrowLeft size={18} strokeWidth={2.3} />
-              </button>
+              </motion.button>
             )}
             <h1 className="font-sans text-[17px] font-extrabold text-[#181715] tracking-tight truncate m-0">
               {getHeaderTitle()}
@@ -82,21 +101,26 @@ function AppContent() {
               </div>
             )}
 
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={tab}
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
-              >
-                {tab === 'home' && <HomeTab />}
-                {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
-                {tab === 'stats' && <StatsTab />}
-                {tab === 'revisit' && <RevisitTab />}
-                {tab === 'lessons' && <LessonsTab />}
-              </motion.div>
-            </AnimatePresence>
+            <div className="relative w-full">
+              <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
+                <motion.div
+                  key={tab}
+                  custom={tabDirection}
+                  variants={prefersReduced ? undefined : tabSlideVariants}
+                  initial={prefersReduced ? false : 'enter'}
+                  animate={prefersReduced ? { opacity: 1, x: 0 } : 'center'}
+                  exit={prefersReduced ? { opacity: 0 } : 'exit'}
+                  transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
+                  className="w-full"
+                >
+                  {tab === 'home' && <HomeTab />}
+                  {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
+                  {tab === 'stats' && <StatsTab />}
+                  {tab === 'revisit' && <RevisitTab />}
+                  {tab === 'lessons' && <LessonsTab />}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </div>
         </main>
       </div>

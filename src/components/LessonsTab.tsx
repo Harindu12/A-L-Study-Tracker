@@ -1,15 +1,17 @@
 import React, { useEffect } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useStore } from '../store';
 import { CurriculumDashboard } from './curriculum/CurriculumDashboard';
 import { SubjectLessonList } from './curriculum/SubjectLessonList';
 import { useNavigation } from '../navigation';
 import { useSakugaFeedback } from '../sakugaFeedback';
+import { IOS_SCREEN_SPRING } from './ui/MotionPrimitives';
 
 export const LessonsTab: React.FC = () => {
   const { subjects } = useStore();
   const { activeSubjectId, openSubject, closeSubject } = useNavigation();
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   // If active subject was deleted, return to dashboard
   useEffect(() => {
@@ -24,43 +26,47 @@ export const LessonsTab: React.FC = () => {
     playUiSound('tab');
     triggerHaptic('light');
     openSubject(subjectId);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
   };
 
   const handleBackToDashboard = () => {
     playUiSound('tab');
     triggerHaptic('light');
     closeSubject();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReduced ? 'auto' : 'smooth' });
   };
 
   return (
-    <AnimatePresence mode="wait" initial={false}>
-      {activeSubject ? (
-        <motion.div
-          key={`subject_${activeSubject.id}`}
-          initial={{ opacity: 0, x: 14 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: -10 }}
-          transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <SubjectLessonList
-            subject={activeSubject}
-            onBack={handleBackToDashboard}
-          />
-        </motion.div>
-      ) : (
-        <motion.div
-          key="curriculum_dashboard"
-          initial={{ opacity: 0, x: -12 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: 10 }}
-          transition={{ duration: 0.17, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <CurriculumDashboard onSelectSubject={handleSelectSubject} />
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div className="relative w-full">
+      <AnimatePresence mode="popLayout" initial={false}>
+        {activeSubject ? (
+          <motion.div
+            key={`subject_${activeSubject.id}`}
+            initial={prefersReduced ? false : { opacity: 0, x: '34%' }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: '34%' }}
+            transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
+            className="w-full"
+          >
+            <SubjectLessonList
+              subject={activeSubject}
+              onBack={handleBackToDashboard}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="curriculum_dashboard"
+            initial={prefersReduced ? false : { opacity: 0, x: '-16%' }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={prefersReduced ? { opacity: 0 } : { opacity: 0, x: '-16%' }}
+            transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
+            className="w-full"
+          >
+            <CurriculumDashboard onSelectSubject={handleSelectSubject} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
   );
 };
 

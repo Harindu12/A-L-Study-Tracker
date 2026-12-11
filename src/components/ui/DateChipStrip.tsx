@@ -1,5 +1,7 @@
 import React, { useRef } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { mondayOf, addDays, parseLocalDate } from '../../utils';
+import { IOS_TAP_SPRING } from './MotionPrimitives';
 
 interface DateChipStripProps {
   currentDate: string;
@@ -7,6 +9,7 @@ interface DateChipStripProps {
 }
 
 export const DateChipStrip: React.FC<DateChipStripProps> = ({ currentDate, onDateSelect }) => {
+  const prefersReduced = useReducedMotion();
   const scrollRef = useRef<HTMLDivElement>(null);
   
   // Always center on the current date week
@@ -22,12 +25,14 @@ export const DateChipStrip: React.FC<DateChipStripProps> = ({ currentDate, onDat
         const dayNum = dateObj.getDate();
         
         return (
-          <button
+          <motion.button
             key={d}
             onClick={() => onDateSelect(d)}
-            className={`flex flex-col items-center justify-center flex-1 py-2.5 px-1 rounded-2xl transition-all cursor-pointer select-none
+            whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+            transition={IOS_TAP_SPRING}
+            className={`flex flex-col items-center justify-center flex-1 py-2.5 px-1 rounded-2xl transition-colors cursor-pointer select-none
               ${isSelected 
-                ? 'bg-[#111111] text-[#FFFFFF] shadow-sm scale-102 font-bold' 
+                ? 'bg-[#111111] text-[#FFFFFF] shadow-sm font-bold' 
                 : 'bg-transparent text-[#8A8A8A] hover:text-[#111111] hover:bg-[#F0F0F0]'}`}
           >
             <span className={`text-[0.68rem] font-sans font-medium uppercase tracking-wider ${isSelected ? 'text-[#FFFFFF]/80' : 'text-[#8A8A8A]'}`}>
@@ -36,7 +41,7 @@ export const DateChipStrip: React.FC<DateChipStripProps> = ({ currentDate, onDat
             <span className={`text-base font-sans font-bold leading-tight mt-0.5 ${isSelected ? 'text-[#FFFFFF]' : 'text-[#111111]'}`}>
               {dayNum}
             </span>
-          </button>
+          </motion.button>
         );
       })}
     </div>

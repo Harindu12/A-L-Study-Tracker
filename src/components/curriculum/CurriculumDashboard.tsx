@@ -1,8 +1,14 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
 import { AppProgressBar } from '../ui/Controls';
-import { RollingNumber, RollingRatio } from '../ui/MotionPrimitives';
+import {
+  IOS_TAP_SPRING,
+  RollingNumber,
+  RollingRatio,
+  StaggerItem,
+} from '../ui/MotionPrimitives';
 import { useSakugaFeedback } from '../../sakugaFeedback';
 import { ExamDateModal } from './ExamDateModal';
 import {
@@ -55,6 +61,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   onLongPressSubject,
 }) => {
   const { triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
   const metrics = calculateSubjectMetrics(subj, lessons);
   const isClean =
     metrics.totalPartsAdded > 0 && metrics.watchedPartsCount === metrics.totalPartsAdded;
@@ -143,7 +150,9 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
   };
 
   return (
-    <div
+    <motion.div
+      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+      transition={IOS_TAP_SPRING}
       onClick={handleClick}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
@@ -213,8 +222,10 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
             </div>
           </div>
 
-          <button
+          <motion.button
             type="button"
+            whileTap={prefersReduced ? undefined : { scale: 0.92 }}
+            transition={IOS_TAP_SPRING}
             onClick={(e) => {
               e.stopPropagation();
               onLongPressSubject(subj);
@@ -224,7 +235,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
             className="w-9 h-9 -mr-2 rounded-xl text-[#78716C] hover:text-[#181715] hover:bg-[#EDEAE2] flex items-center justify-center transition-colors cursor-pointer"
           >
             <MoreHorizontal size={16} />
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -233,7 +244,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
         percentage={metrics.percentage}
         color={isClean ? '#16A34A' : accentColor}
       />
-    </div>
+    </motion.div>
   );
 };
 
@@ -256,6 +267,7 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
 
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
   const { showToast } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
 
   const isAddModalOpen = activeOverlay === 'curriculum-add-subject';
   const isExamModalOpen = activeOverlay === 'curriculum-exam-date';
@@ -289,8 +301,10 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
       {/* Compact Crisp Dark Photo Summary Card (tappable to edit exam date) */}
-      <button
+      <motion.button
         type="button"
+        whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+        transition={IOS_TAP_SPRING}
         onClick={() => openOverlay('curriculum-exam-date')}
         title="Tap to set or edit target exam date"
         className="group relative w-full text-left rounded-[22px] overflow-hidden bg-[#1D201B] text-[#FFFDF9] p-4 sm:p-5 shadow-[0_12px_28px_-14px_rgba(24,23,21,0.38)] cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#181715]"
@@ -346,13 +360,17 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
           </div>
 
           <div className="w-full h-[4px] rounded-full bg-[#FFFDF9]/25 overflow-hidden">
-            <div
-              className="h-full rounded-full bg-[#FFFDF9] transition-[width] duration-500 ease-out"
-              style={{ width: `${overallPercent}%` }}
+            <motion.div
+              className="h-full w-full rounded-full bg-[#FFFDF9] origin-left"
+              initial={false}
+              animate={{ scaleX: Math.min(1, Math.max(0, overallPercent / 100)) }}
+              transition={
+                prefersReduced ? { duration: 0 } : { type: 'spring', stiffness: 260, damping: 28 }
+              }
             />
           </div>
         </div>
-      </button>
+      </motion.button>
 
       {/* Unified Sleek Flat Subject Rows */}
       <section className="flex flex-col gap-2.5">
@@ -370,14 +388,15 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
           </div>
         ) : (
           <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl divide-y divide-[#EFECE6] shadow-[0_1px_2px_rgba(24,23,21,0.03)] overflow-hidden">
-            {subjects.map((subj) => (
-              <SubjectCard
-                key={subj.id}
-                subj={subj}
-                lessons={lessons}
-                onSelectSubject={onSelectSubject}
-                onLongPressSubject={(s) => openOverlay('curriculum-subject-menu', s)}
-              />
+            {subjects.map((subj, idx) => (
+              <StaggerItem key={subj.id} index={idx}>
+                <SubjectCard
+                  subj={subj}
+                  lessons={lessons}
+                  onSelectSubject={onSelectSubject}
+                  onLongPressSubject={(s) => openOverlay('curriculum-subject-menu', s)}
+                />
+              </StaggerItem>
             ))}
           </div>
         )}

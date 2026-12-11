@@ -8,6 +8,7 @@ import {
   StudySheetSourceMode,
   Revisit,
   DailyEntry,
+  RecurringBlock,
 } from './types';
 import { addDays, todayStr } from './utils';
 
@@ -16,6 +17,7 @@ interface AppState {
   lessons: Lesson[];
   revisits: Revisit[];
   dailyEntries: Record<string, DailyEntry>;
+  recurringBlocks: RecurringBlock[];
   examDate?: string;
   revisitLanguage?: StudySheetLanguage;
 }
@@ -50,6 +52,9 @@ interface AppContextType extends AppState {
   updateRevisit: (id: string, updates: Partial<Revisit>) => void;
   saveDailyEntry: (date: string, entry: DailyEntry) => void;
   updateDailyEntry: (date: string, entry: DailyEntry) => void;
+  addRecurringBlock: (block: Omit<RecurringBlock, 'id'>) => RecurringBlock;
+  updateRecurringBlock: (id: string, updates: Partial<Omit<RecurringBlock, 'id'>>) => void;
+  deleteRecurringBlock: (id: string) => void;
   setExamDate: (date: string) => void;
   revisitLanguage: StudySheetLanguage;
   setRevisitLanguage: (lang: StudySheetLanguage) => void;
@@ -78,6 +83,7 @@ const defaultState: AppState = {
   lessons: [],
   revisits: [],
   dailyEntries: {},
+  recurringBlocks: [],
   examDate: undefined,
   revisitLanguage: 'si',
 };
@@ -288,11 +294,71 @@ const cleanState = (raw: any): AppState => {
     }
   });
 
+  const rawRecurring = Array.isArray(raw.recurringBlocks) ? raw.recurringBlocks : [];
+  const validSubjectIds = new Set(subjects.map((s) => s.id));
+  const recurringBlocks: RecurringBlock[] = rawRecurring
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const days = Array.isArray(item.daysOfWeek)
+        ? Array.from(
+            new Set(
+              item.daysOfWeek.filter(
+                (d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6
+              )
+            )
+          )
+        : [];
+      const excluded = Array.isArray(item.excludedDates)
+        ? Array.from(
+            new Set(
+              item.excludedDates.filter(
+                (d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)
+              )
+            )
+          )
+        : undefined;
+      const task = typeof item.task === 'string' ? item.task.trim() : '';
+      const id =
+        typeof item.id === 'string' && item.id.trim()
+          ? item.id.trim()
+          : Math.random().toString(36).slice(2, 10);
+      const startDate =
+        typeof item.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(item.startDate)
+          ? item.startDate
+          : todayStr();
+      const subjectId =
+        typeof item.subjectId === 'string' && validSubjectIds.has(item.subjectId)
+          ? item.subjectId
+          : undefined;
+      return {
+        id,
+        task,
+        subjectId,
+        category:
+          typeof item.category === 'string' && item.category.trim()
+            ? item.category.trim()
+            : 'Class',
+        startTime:
+          typeof item.startTime === 'string' && item.startTime.trim()
+            ? item.startTime.trim()
+            : undefined,
+        duration:
+          typeof item.duration === 'string' && item.duration.trim()
+            ? item.duration.trim()
+            : undefined,
+        daysOfWeek: days,
+        startDate,
+        ...(excluded && excluded.length > 0 ? { excludedDates: excluded } : {}),
+      } as RecurringBlock;
+    })
+    .filter((b) => Boolean(b.task) && b.daysOfWeek.length > 0);
+
   return {
     subjects,
     lessons,
     revisits: dedupedRevisits,
     dailyEntries: raw.dailyEntries && typeof raw.dailyEntries === 'object' ? raw.dailyEntries : {},
+    recurringBlocks,
     examDate: typeof raw.examDate === 'string' ? raw.examDate : undefined,
     revisitLanguage: raw.revisitLanguage === 'en' ? 'en' : 'si',
   };
@@ -649,6 +715,118 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
           ...prev.dailyEntries,
           [date]: entry,
         },
+      };
+    });
+  };
+
+  const addRecurringBlock = (block: Omit<RecurringBlock, 'id'>): RecurringBlock => {
+    const created: RecurringBlock = {
+      ...block,
+      id: Math.random().toString(36).slice(2, 10),
+      task: block.task.trim(),
+      daysOfWeek: Array.from(new Set(block.daysOfWeek)).filter((d) => d >= 0 && d <= 6),
+    };
+    setState((prev) => ({
+      ...prev,
+      recurringBlocks: [...(prev.recurringBlocks || []), created],
+    }));
+    return created;
+  };
+
+  const updateRecurringBlock = (
+    id: string,
+    updates: Partial<Omit<RecurringBlock, 'id'>>
+  ) => {
+    setState((prev) => {
+      const nextRecurring = (prev.recurringBlocks || []).map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              ...updates,
+              task: updates.task !== undefined ? updates.task.trim() : b.task,
+              daysOfWeek:
+                updates.daysOfWeek !== undefined
+                  ? Array.from(new Set(updates.daysOfWeek)).filter((d) => d >= 0 && d <= 6)
+                  : b.daysOfWeek,
+            }
+          : b
+      );
+      const updatedRule = nextRecurring.find((b) => b.id === id);
+
+      // Sync non-overridden materialized blocks so edits to title/time/duration/subject
+      // propagate cleanly without wiping existing completion check-offs or single-day edits.
+      const shouldSyncFields =
+        updates.task !== undefined ||
+        updates.subjectId !== undefined ||
+        updates.category !== undefined ||
+        updates.startTime !== undefined ||
+        updates.duration !== undefined;
+
+      let nextDailyEntries = prev.dailyEntries;
+      if (updatedRule && shouldSyncFields) {
+        let mutated = false;
+        const cloned: Record<string, DailyEntry> = { ...prev.dailyEntries };
+        for (const [dateKey, entry] of Object.entries(prev.dailyEntries) as [string, DailyEntry][]) {
+          if (!entry?.hours?.length) continue;
+          const hasMatch = entry.hours.some(
+            (h) => h.recurringId === id && !h.isRecurringOverride
+          );
+          if (!hasMatch) continue;
+          mutated = true;
+          cloned[dateKey] = {
+            ...entry,
+            hours: entry.hours.map((h) =>
+              h.recurringId === id && !h.isRecurringOverride
+                ? {
+                    ...h,
+                    task: updatedRule.task,
+                    subjectId: updatedRule.subjectId,
+                    category: updatedRule.category,
+                    startTime: updatedRule.startTime,
+                    duration: updatedRule.duration,
+                  }
+                : h
+            ),
+          };
+        }
+        if (mutated) {
+          nextDailyEntries = cloned;
+        }
+      }
+
+      return {
+        ...prev,
+        recurringBlocks: nextRecurring,
+        dailyEntries: nextDailyEntries,
+      };
+    });
+  };
+
+  const deleteRecurringBlock = (id: string) => {
+    setState((prev) => {
+      // Preserve already-completed historical logs so past studied time stays accurate,
+      // while detaching recurringId and dropping uncompleted materialized occurrences.
+      let mutated = false;
+      const cloned: Record<string, DailyEntry> = { ...prev.dailyEntries };
+      for (const [dateKey, entry] of Object.entries(prev.dailyEntries) as [string, DailyEntry][]) {
+        if (!entry?.hours?.length) continue;
+        if (!entry.hours.some((h) => h.recurringId === id)) continue;
+        mutated = true;
+        cloned[dateKey] = {
+          ...entry,
+          hours: entry.hours
+            .filter((h) => !(h.recurringId === id && !h.done))
+            .map((h) =>
+              h.recurringId === id
+                ? { ...h, recurringId: undefined, isRecurringOverride: undefined }
+                : h
+            ),
+        };
+      }
+      return {
+        ...prev,
+        recurringBlocks: (prev.recurringBlocks || []).filter((b) => b.id !== id),
+        dailyEntries: mutated ? cloned : prev.dailyEntries,
       };
     });
   };
@@ -1215,6 +1393,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         updateRevisit,
         saveDailyEntry,
         updateDailyEntry: saveDailyEntry,
+        addRecurringBlock,
+        updateRecurringBlock,
+        deleteRecurringBlock,
         setExamDate,
         revisitLanguage: state.revisitLanguage === 'en' ? 'en' : 'si',
         setRevisitLanguage,

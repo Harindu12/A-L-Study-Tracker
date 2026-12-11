@@ -2,6 +2,15 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 
 export type Tab = 'home' | 'calendar' | 'stats' | 'revisit' | 'lessons';
 
+const TAB_ORDER: Tab[] = ['home', 'calendar', 'lessons', 'revisit', 'stats'];
+
+function computeTabDirection(fromTab: Tab, toTab: Tab): 1 | -1 {
+  const fromIdx = TAB_ORDER.indexOf(fromTab);
+  const toIdx = TAB_ORDER.indexOf(toTab);
+  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return 1;
+  return toIdx > fromIdx ? 1 : -1;
+}
+
 export interface HistoryNavState {
   appletNavId: string;
   tab: Tab;
@@ -13,6 +22,7 @@ export interface HistoryNavState {
 
 interface NavigationContextType {
   tab: Tab;
+  tabDirection: 1 | -1;
   setTab: (tab: Tab) => void;
   activeSubjectId: string | null;
   openSubject: (subjectId: string) => void;
@@ -46,6 +56,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   });
 
+  const [tabDirection, setTabDirection] = useState<1 | -1>(1);
   const [isPopping, setIsPopping] = useState(false);
 
   const navStateRef = useRef<HistoryNavState>(navState);
@@ -71,12 +82,19 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const handlePopState = (event: PopStateEvent) => {
       isPoppingRef.current = true;
       setIsPopping(true);
+      const prevTab = navStateRef.current.tab;
       const state = event.state as HistoryNavState | null;
 
       if (state && state.appletNavId === APPLET_NAV_ID) {
+        if (state.tab !== prevTab) {
+          setTabDirection(computeTabDirection(prevTab, state.tab));
+        }
         navStateRef.current = state;
         setNavState(state);
       } else {
+        if ('home' !== prevTab) {
+          setTabDirection(computeTabDirection(prevTab, 'home'));
+        }
         const rootState: HistoryNavState = {
           appletNavId: APPLET_NAV_ID,
           tab: 'home',
@@ -113,6 +131,10 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return;
     }
 
+    if (newTab !== current.tab) {
+      setTabDirection(computeTabDirection(current.tab, newTab));
+    }
+
     const next: HistoryNavState = {
       appletNavId: APPLET_NAV_ID,
       tab: newTab,
@@ -131,6 +153,10 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const current = navStateRef.current;
     if (current.tab === 'lessons' && current.subjectId === subjectId && current.overlay === null) {
       return;
+    }
+
+    if (current.tab !== 'lessons') {
+      setTabDirection(computeTabDirection(current.tab, 'lessons'));
     }
 
     const next: HistoryNavState = {
@@ -203,6 +229,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const openTabOverlay = useCallback((targetTab: Tab, overlay: string, data?: any) => {
     const current = navStateRef.current;
+    if (targetTab !== current.tab) {
+      setTabDirection(computeTabDirection(current.tab, targetTab));
+    }
     const next: HistoryNavState = {
       appletNavId: APPLET_NAV_ID,
       tab: targetTab,
@@ -255,6 +284,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     <NavigationContext.Provider
       value={{
         tab: navState.tab,
+        tabDirection,
         setTab,
         activeSubjectId: navState.subjectId,
         openSubject,

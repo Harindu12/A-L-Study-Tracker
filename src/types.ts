@@ -66,6 +66,25 @@ export interface HourBlock {
   category?: string;
   task: string;
   done: boolean;
+  /** Links a materialized daily occurrence back to its weekly RecurringBlock rule. */
+  recurringId?: string;
+  /** True when the user edited this single day differently from the repeating series. */
+  isRecurringOverride?: boolean;
+}
+
+export interface RecurringBlock {
+  id: string;
+  task: string;
+  subjectId?: string;
+  category?: string;
+  startTime?: string;
+  duration?: string;
+  /** Weekday numbers (0 = Sun, 1 = Mon ... 6 = Sat). */
+  daysOfWeek: number[];
+  /** First date (YYYY-MM-DD) this recurring series appears on. */
+  startDate: string;
+  /** Specific dates (YYYY-MM-DD) skipped/deleted via "This day only". */
+  excludedDates?: string[];
 }
 
 export interface DailySubjectLog {

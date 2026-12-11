@@ -1,8 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useStore } from '../store';
 import { parseLocalDate, todayStr } from '../utils';
-import { SmoothAccordion } from './ui/MotionPrimitives';
+import {
+  IOS_SCREEN_SPRING,
+  IOS_TAP_SPRING,
+  SmoothAccordion,
+  StaggerItem,
+} from './ui/MotionPrimitives';
 import { StatTile } from './ui/StatTile';
 import { RevisitStudyBrief } from './revisit/RevisitStudyBrief';
 import {
@@ -68,6 +73,7 @@ export const RevisitTab = () => {
   const { revisits, subjects, lessons, updateRevisit, studySheetStatus, revisitLanguage, setRevisitLanguage } =
     useStore();
   const { triggerCompletionVfx, showToast, playUiSound, triggerHaptic } = useSakugaFeedback();
+  const prefersReduced = useReducedMotion();
   const today = todayStr();
   const [activeView, setActiveView] = useState<'pending' | 'completed'>('pending');
   const [expandedRevisitIds, setExpandedRevisitIds] = useState<Record<string, boolean>>({});
@@ -107,7 +113,7 @@ export const RevisitTab = () => {
 
   const totalPendingCount = overdue.length + dueToday.length + upcoming.length;
 
-  const renderPendingRow = (r: Revisit, bucket: 'overdue' | 'today' | 'upcoming') => {
+  const renderPendingRow = (r: Revisit, bucket: 'overdue' | 'today' | 'upcoming', index: number) => {
     const subject = subjectMap.get(r.subjectId);
     const lesson = lessonMap.get(r.lessonId);
     const accentColor = getSubjectColorById(r.subjectId, subjects);
@@ -123,11 +129,13 @@ export const RevisitTab = () => {
     const { partsCount, flaggedCount, hasBrief } = getLessonStudyMeta(lesson);
 
     return (
-      <div key={r.id}>
-        <div
+      <StaggerItem key={r.id} index={index}>
+        <motion.div
           role="button"
           tabIndex={0}
           aria-expanded={isExpanded}
+          whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+          transition={IOS_TAP_SPRING}
           onClick={() => toggleExpandRevisit(r.id)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -238,14 +246,14 @@ export const RevisitTab = () => {
               }`}
             />
           </div>
-        </div>
+        </motion.div>
 
         {lesson && (
           <SmoothAccordion isOpen={isExpanded}>
             <RevisitStudyBrief lesson={lesson} accentColor={accentColor} />
           </SmoothAccordion>
         )}
-      </div>
+      </StaggerItem>
     );
   };
 
@@ -280,7 +288,7 @@ export const RevisitTab = () => {
         </div>
 
         <div className="divide-y divide-[#EFECE6]">
-          {items.map((r) => renderPendingRow(r, bucket))}
+          {items.map((r, idx) => renderPendingRow(r, bucket, idx))}
         </div>
       </section>
     );
@@ -325,14 +333,24 @@ export const RevisitTab = () => {
       </div>
 
       {/* Active View Body */}
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div
-          key={activeView}
-          initial={{ opacity: 0, x: activeView === 'pending' ? -10 : 10 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: activeView === 'pending' ? 10 : -10 }}
-          transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-        >
+      <div className="relative w-full">
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.div
+            key={activeView}
+            initial={
+              prefersReduced
+                ? false
+                : { opacity: 0, x: activeView === 'pending' ? '-18%' : '18%' }
+            }
+            animate={{ opacity: 1, x: 0 }}
+            exit={
+              prefersReduced
+                ? { opacity: 0 }
+                : { opacity: 0, x: activeView === 'pending' ? '18%' : '-18%' }
+            }
+            transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
+            className="w-full"
+          >
           {activeView === 'pending' ? (
             totalPendingCount === 0 ? (
               <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl py-12 px-5 text-center shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
@@ -401,7 +419,7 @@ export const RevisitTab = () => {
               aria-label="Completed revisits"
               className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)] divide-y divide-[#EFECE6]"
             >
-              {completedRevisits.map((r) => {
+              {completedRevisits.map((r, idx) => {
                 const subject = subjectMap.get(r.subjectId);
                 const lesson = lessonMap.get(r.lessonId);
                 const accentColor = getSubjectColorById(r.subjectId, subjects);
@@ -409,11 +427,13 @@ export const RevisitTab = () => {
                 const { partsCount, flaggedCount, hasBrief } = getLessonStudyMeta(lesson);
 
                 return (
-                  <div key={r.id}>
-                    <div
+                  <StaggerItem key={r.id} index={idx}>
+                    <motion.div
                       role="button"
                       tabIndex={0}
                       aria-expanded={isExpanded}
+                      whileTap={prefersReduced ? undefined : { scale: 0.96 }}
+                      transition={IOS_TAP_SPRING}
                       onClick={() => toggleExpandRevisit(r.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -485,20 +505,21 @@ export const RevisitTab = () => {
                           }`}
                         />
                       </div>
-                    </div>
+                    </motion.div>
 
                     {lesson && (
                       <SmoothAccordion isOpen={isExpanded}>
                         <RevisitStudyBrief lesson={lesson} accentColor={accentColor} />
                       </SmoothAccordion>
                     )}
-                  </div>
+                  </StaggerItem>
                 );
               })}
             </section>
           )}
         </motion.div>
       </AnimatePresence>
+      </div>
     </div>
   );
 };

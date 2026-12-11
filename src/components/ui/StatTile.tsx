@@ -1,6 +1,7 @@
 import React from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { LucideIcon } from 'lucide-react';
-import { RollingNumber, RollingRatio } from './MotionPrimitives';
+import { IOS_TAP_SPRING, RollingNumber, RollingRatio } from './MotionPrimitives';
 
 interface StatTileProps {
   icon?: LucideIcon;
@@ -19,6 +20,8 @@ export const StatTile: React.FC<StatTileProps> = ({
   onClick,
   className = '',
 }) => {
+  const prefersReduced = useReducedMotion();
+
   const renderValue = () => {
     if (typeof value === 'number') {
       return <RollingNumber value={value} />;
@@ -36,10 +39,12 @@ export const StatTile: React.FC<StatTileProps> = ({
   };
 
   return (
-    <div
+    <motion.div
       onClick={onClick}
+      whileTap={onClick && !prefersReduced ? { scale: 0.96 } : undefined}
+      transition={IOS_TAP_SPRING}
       className={`bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl p-3.5 sm:p-4 flex flex-col justify-between flex-1 shadow-[0_1px_2px_rgba(24,23,21,0.03)] hover:border-[#CBC5B9] transition-colors ${
-        onClick ? 'cursor-pointer sakuga-pressable' : ''
+        onClick ? 'cursor-pointer' : ''
       } ${className}`}
     >
       {Icon && (
@@ -60,6 +65,6 @@ export const StatTile: React.FC<StatTileProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </motion.div>
   );
 };
