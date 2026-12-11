@@ -2,11 +2,10 @@ import React, { createContext, useContext, useEffect, useRef, useState } from 'r
 import { createPortal } from 'react-dom';
 import {
   AnimatePresence,
-  animate,
   motion,
+  useAnimate,
   useDragControls,
   useIsomorphicLayoutEffect,
-  useMotionValue,
   useReducedMotion,
 } from 'motion/react';
 import { useSakugaFeedback } from '../../sakugaFeedback';
@@ -65,18 +64,82 @@ interface StaggerItemProps {
   children: React.ReactNode;
 }
 
+const WarmPaneActivationContext = createContext<number>(0);
+
 export const StaggerItem: React.FC<StaggerItemProps> = ({ index, className, children }) => {
   const prefersReduced = useReducedMotion();
-  const props = getStaggerItemProps(index, prefersReduced);
+  const paneActivationSeq = useContext(WarmPaneActivationContext);
+  const [scope, animateScope] = useAnimate<HTMLDivElement>();
+  const didMountRef = useRef(false);
+  const prevActivationSeqRef = useRef<number>(paneActivationSeq);
+  const activeAnimRef = useRef<{ stop: () => void } | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    const el = scope.current;
+    if (!el) return;
+
+    const isMount = !didMountRef.current;
+    const isReactivation = paneActivationSeq > prevActivationSeqRef.current;
+
+    if (!isMount && !isReactivation) {
+      return;
+    }
+
+    if (isReactivation) {
+      prevActivationSeqRef.current = paneActivationSeq;
+    }
+
+    if (prefersReduced || index >= 8) {
+      didMountRef.current = true;
+      activeAnimRef.current?.stop();
+      activeAnimRef.current = null;
+      el.style.opacity = '1';
+      el.style.transform = 'none';
+      return;
+    }
+
+    didMountRef.current = true;
+    activeAnimRef.current?.stop();
+    el.style.opacity = '0';
+    el.style.transform = 'translateY(12px)';
+
+    let cancelled = false;
+    let finished = false;
+    const controls = animateScope(
+      el,
+      { opacity: [0, 1], y: [12, 0] },
+      {
+        type: 'spring',
+        stiffness: 340,
+        damping: 28,
+        delay: index * 0.04,
+      }
+    );
+    activeAnimRef.current = controls;
+    controls.then(() => {
+      if (cancelled) return;
+      finished = true;
+      if (activeAnimRef.current === controls) {
+        activeAnimRef.current = null;
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      controls.stop();
+      if (activeAnimRef.current === controls) {
+        activeAnimRef.current = null;
+      }
+      if (isMount && !finished) {
+        didMountRef.current = false;
+      }
+    };
+  }, [paneActivationSeq, index, prefersReduced, animateScope, scope]);
+
   return (
-    <motion.div
-      initial={props.initial}
-      animate={props.animate}
-      transition={props.transition}
-      className={className}
-    >
+    <div ref={scope} className={className}>
       {children}
-    </motion.div>
+    </div>
   );
 };
 
@@ -379,187 +442,177 @@ export const WarmScreenPane: React.FC<WarmScreenPaneProps> = ({
   children,
 }) => {
   const prefersReduced = useReducedMotion();
-  const paneRef = useRef<HTMLDivElement | null>(null);
-  const x = useMotionValue('0%');
-  const opacity = useMotionValue(1);
+  const parentActivationSeq = useContext(WarmPaneActivationContext);
+  const [scope, animateScope] = useAnimate<HTMLDivElement>();
+  const [activationSeq, setActivationSeq] = useState(0);
 
-  const hasMountedRef = useRef(false);
-  const prevStateRef = useRef<WarmPaneState>(paneState);
-  const prevSeqRef = useRef<number>(transitionKey);
-  const stopAnimRef = useRef<(() => void) | null>(null);
+  const lastHandledSigRef = useRef<string | null>(null);
+  const prevPaneStateRef = useRef<WarmPaneState>(paneState);
+  const activeAnimRef = useRef<{ stop: () => void } | null>(null);
   const onExitDoneRef = useRef(onExitDone);
   onExitDoneRef.current = onExitDone;
 
   useIsomorphicLayoutEffect(() => {
-    const el = paneRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    const el = scope.current as (HTMLDivElement & { inert?: boolean }) | null;
     if (el) {
       el.inert = paneState !== 'active';
     }
-  }, [paneState]);
+  }, [paneState, scope]);
 
   useIsomorphicLayoutEffect(() => {
-    const stopRunning = () => {
-      if (stopAnimRef.current) {
-        stopAnimRef.current();
-        stopAnimRef.current = null;
+    const el = scope.current;
+    if (!el) return;
+
+    const animSig = `${paneState}:${transitionKey}`;
+    const prevPaneState = prevPaneStateRef.current;
+
+    if (lastHandledSigRef.current === animSig) {
+      prevPaneStateRef.current = paneState;
+      return;
+    }
+
+    const stopCurrent = () => {
+      if (activeAnimRef.current) {
+        activeAnimRef.current.stop();
+        activeAnimRef.current = null;
       }
     };
 
-    const el = paneRef.current;
-
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true;
-      prevStateRef.current = paneState;
-      prevSeqRef.current = transitionKey;
-
-      if (transitionKey === 0 || prefersReduced || paneState === 'hidden') {
-        x.set('0%');
-        opacity.set(1);
-        if (el) el.style.willChange = 'auto';
-        return;
-      }
-
-      if (paneState === 'active') {
-        x.set(enterX);
-        opacity.set(0);
-        if (el) el.style.willChange = 'transform, opacity';
-
-        let settledCount = 0;
-        const markSettled = () => {
-          settledCount += 1;
-          if (settledCount >= 2 && paneRef.current) {
-            paneRef.current.style.willChange = 'auto';
-          }
-        };
-
-        const cx = animate(x, '0%', { ...IOS_SCREEN_SPRING, onComplete: markSettled });
-        const co = animate(opacity, 1, { ...IOS_SCREEN_SPRING, onComplete: markSettled });
-        stopAnimRef.current = () => {
-          cx.stop();
-          co.stop();
-        };
-        return () => stopRunning();
-      }
-    }
-
-    const prevState = prevStateRef.current;
-    const seqChanged = prevSeqRef.current !== transitionKey;
-    prevStateRef.current = paneState;
-    prevSeqRef.current = transitionKey;
-
-    if (prevState === 'active' && paneState === 'active' && !seqChanged) {
-      return;
-    }
-    if (prevState === 'hidden' && paneState === 'hidden') {
-      return;
-    }
-
-    stopRunning();
+    stopCurrent();
 
     if (paneState === 'hidden') {
-      x.set('0%');
-      opacity.set(1);
-      if (el) el.style.willChange = 'auto';
+      lastHandledSigRef.current = animSig;
+      prevPaneStateRef.current = 'hidden';
+      el.style.transform = 'none';
+      el.style.opacity = '1';
+      el.style.willChange = 'auto';
       return;
     }
 
+    if (transitionKey === 0 || prefersReduced) {
+      lastHandledSigRef.current = animSig;
+      prevPaneStateRef.current = paneState;
+      el.style.transform = 'none';
+      el.style.opacity = '1';
+      el.style.willChange = 'auto';
+      if (paneState === 'outgoing') {
+        onExitDoneRef.current?.();
+      }
+      return;
+    }
+
+    lastHandledSigRef.current = animSig;
+    let cancelled = false;
+    let finished = false;
+    let timerId: number | null = null;
+
     if (paneState === 'active') {
-      if (prefersReduced) {
-        x.set('0%');
-        opacity.set(1);
-        if (el) el.style.willChange = 'auto';
-        return;
+      const fromOutgoing = prevPaneState === 'outgoing';
+      const fromHidden = prevPaneState === 'hidden';
+      prevPaneStateRef.current = 'active';
+
+      if (fromHidden) {
+        setActivationSeq((s) => s + 1);
       }
 
-      if (prevState !== 'outgoing') {
-        x.set(enterX);
-        opacity.set(0);
+      if (!fromOutgoing) {
+        el.style.opacity = '0';
+        el.style.transform = `translateX(${enterX})`;
       }
-      if (el) el.style.willChange = 'transform, opacity';
+      el.style.willChange = 'transform, opacity';
 
-      let settledCount = 0;
-      const markSettled = () => {
-        settledCount += 1;
-        if (settledCount >= 2 && paneRef.current) {
-          paneRef.current.style.willChange = 'auto';
+      const controls = animateScope(
+        el,
+        fromOutgoing
+          ? { x: '0%', opacity: 1 }
+          : { x: [enterX, '0%'], opacity: [0, 1] },
+        IOS_SCREEN_SPRING
+      );
+      activeAnimRef.current = controls;
+
+      controls.then(() => {
+        if (cancelled) return;
+        finished = true;
+        if (activeAnimRef.current === controls) {
+          activeAnimRef.current = null;
+        }
+        if (scope.current) {
+          scope.current.style.willChange = 'auto';
+        }
+      });
+
+      return () => {
+        cancelled = true;
+        stopCurrent();
+        if (!finished && lastHandledSigRef.current === animSig) {
+          lastHandledSigRef.current = null;
         }
       };
-
-      const cx = animate(x, '0%', { ...IOS_SCREEN_SPRING, onComplete: markSettled });
-      const co = animate(opacity, 1, { ...IOS_SCREEN_SPRING, onComplete: markSettled });
-      stopAnimRef.current = () => {
-        cx.stop();
-        co.stop();
-      };
-      return () => stopRunning();
     }
 
     if (paneState === 'outgoing') {
-      if (prefersReduced) {
-        x.set('0%');
-        opacity.set(1);
-        if (el) el.style.willChange = 'auto';
-        onExitDoneRef.current?.();
-        return;
-      }
-
-      if (el) el.style.willChange = 'transform, opacity';
-      let completed = false;
-      let settledCount = 0;
-      let timerId: number | null = null;
+      prevPaneStateRef.current = 'outgoing';
+      el.style.willChange = 'transform, opacity';
 
       const finishExit = () => {
-        if (completed) return;
-        completed = true;
+        if (cancelled || finished) return;
+        finished = true;
         if (timerId !== null) {
           window.clearTimeout(timerId);
           timerId = null;
         }
-        if (paneRef.current) paneRef.current.style.willChange = 'auto';
+        if (scope.current) {
+          scope.current.style.willChange = 'auto';
+        }
         onExitDoneRef.current?.();
       };
 
-      const onOneSettled = () => {
-        settledCount += 1;
-        if (settledCount >= 2) finishExit();
-      };
-
-      const cx = animate(x, exitX, { ...IOS_SCREEN_SPRING, onComplete: onOneSettled });
-      const co = animate(opacity, 0, { ...IOS_SCREEN_SPRING, onComplete: onOneSettled });
+      const controls = animateScope(
+        el,
+        { x: exitX, opacity: 0 },
+        IOS_SCREEN_SPRING
+      );
+      activeAnimRef.current = controls;
+      controls.then(finishExit);
       timerId = window.setTimeout(finishExit, 520);
 
-      stopAnimRef.current = () => {
-        cx.stop();
-        co.stop();
+      return () => {
+        cancelled = true;
         if (timerId !== null) {
           window.clearTimeout(timerId);
           timerId = null;
         }
+        stopCurrent();
+        if (!finished && lastHandledSigRef.current === animSig) {
+          lastHandledSigRef.current = null;
+        }
       };
-      return () => stopRunning();
     }
-  }, [paneState, transitionKey, enterX, exitX, prefersReduced, x, opacity]);
+  }, [paneState, transitionKey, enterX, exitX, prefersReduced, animateScope, scope]);
 
   const layoutClass =
     paneState === 'outgoing'
       ? 'w-full absolute inset-x-0 top-0 z-0 pointer-events-none select-none'
       : paneState === 'hidden'
-      ? 'w-full hidden'
+      ? 'w-full absolute inset-x-0 top-0 h-0 overflow-hidden invisible pointer-events-none select-none z-0'
       : 'w-full relative z-10';
 
+  const combinedActivationSeq =
+    paneState === 'active' ? parentActivationSeq + activationSeq : 0;
+
   return (
-    <motion.div
-      ref={paneRef}
+    <div
+      ref={scope}
       aria-hidden={paneState !== 'active'}
       className={className ? `${layoutClass} ${className}` : layoutClass}
       style={{
-        x,
-        opacity,
-        contain: paneState === 'hidden' ? undefined : 'layout style',
+        contain: paneState === 'hidden' ? 'layout style paint' : 'layout style',
       }}
     >
-      {children}
-    </motion.div>
+      <WarmPaneActivationContext.Provider value={combinedActivationSeq}>
+        {children}
+      </WarmPaneActivationContext.Provider>
+    </div>
   );
 };
 
