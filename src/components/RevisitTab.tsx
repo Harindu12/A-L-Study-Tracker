@@ -1,12 +1,13 @@
-import React, { useMemo, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { useStore } from '../store';
 import { parseLocalDate, todayStr } from '../utils';
 import {
-  IOS_SCREEN_SPRING,
   IOS_TAP_SPRING,
   SmoothAccordion,
   StaggerItem,
+  WarmPaneState,
+  WarmScreenPane,
 } from './ui/MotionPrimitives';
 import { StatTile } from './ui/StatTile';
 import { RevisitStudyBrief } from './revisit/RevisitStudyBrief';
@@ -69,14 +70,35 @@ function getLessonStudyMeta(lesson?: Lesson): {
   return { partsCount: parts.length, flaggedCount, hasBrief };
 }
 
-export const RevisitTab = () => {
+export const RevisitTab = React.memo(() => {
   const { revisits, subjects, lessons, updateRevisit, studySheetStatus, revisitLanguage, setRevisitLanguage } =
     useStore();
   const { triggerCompletionVfx, showToast, playUiSound, triggerHaptic } = useSakugaFeedback();
   const prefersReduced = useReducedMotion();
   const today = todayStr();
   const [activeView, setActiveView] = useState<'pending' | 'completed'>('pending');
+  const [visitedViews, setVisitedViews] = useState<Array<'pending' | 'completed'>>(['pending']);
+  const [prevView, setPrevView] = useState<'pending' | 'completed'>('pending');
+  const [outgoingView, setOutgoingView] = useState<'pending' | 'completed' | null>(null);
+  const [viewSeq, setViewSeq] = useState(0);
+  const viewSeqRef = useRef(0);
   const [expandedRevisitIds, setExpandedRevisitIds] = useState<Record<string, boolean>>({});
+
+  if (activeView !== prevView) {
+    const nextSeq = viewSeq + 1;
+    viewSeqRef.current = nextSeq;
+    setPrevView(activeView);
+    setOutgoingView(prevView);
+    setViewSeq(nextSeq);
+    if (!visitedViews.includes(activeView)) {
+      setVisitedViews((prev) => (prev.includes(activeView) ? prev : [...prev, activeView]));
+    }
+  }
+
+  const handleViewExitDone = useCallback((exiting: 'pending' | 'completed', seqAtStart: number) => {
+    if (seqAtStart !== viewSeqRef.current) return;
+    setOutgoingView((curr) => (curr === exiting ? null : curr));
+  }, []);
 
   const toggleExpandRevisit = (revisitId: string) => {
     setExpandedRevisitIds((prev) => {
@@ -332,27 +354,23 @@ export const RevisitTab = () => {
         </div>
       </div>
 
-      {/* Active View Body */}
-      <div className="relative w-full">
-        <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div
-            key={activeView}
-            initial={
-              prefersReduced
-                ? false
-                : { opacity: 0, x: activeView === 'pending' ? '-18%' : '18%' }
+      {/* Active View Body (Warm-retained subviews without popLayout reads) */}
+      <div className={`relative w-full ${outgoingView ? 'overflow-hidden' : 'overflow-x-clip'}`}>
+        {visitedViews.includes('pending') && (
+          <WarmScreenPane
+            paneState={
+              (activeView === 'pending'
+                ? 'active'
+                : outgoingView === 'pending'
+                ? 'outgoing'
+                : 'hidden') as WarmPaneState
             }
-            animate={{ opacity: 1, x: 0 }}
-            exit={
-              prefersReduced
-                ? { opacity: 0 }
-                : { opacity: 0, x: activeView === 'pending' ? '18%' : '-18%' }
-            }
-            transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
-            className="w-full"
+            enterX="-18%"
+            exitX="-18%"
+            transitionKey={viewSeq}
+            onExitDone={() => handleViewExitDone('pending', viewSeq)}
           >
-          {activeView === 'pending' ? (
-            totalPendingCount === 0 ? (
+            {totalPendingCount === 0 ? (
               <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl py-12 px-5 text-center shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
                 <p className="font-sans font-semibold text-sm text-[#181715] m-0">
                   All caught up
@@ -407,18 +425,35 @@ export const RevisitTab = () => {
                   'text-[#78716C]'
                 )}
               </div>
-            )
-          ) : completedRevisits.length === 0 ? (
-            <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl py-12 px-5 text-center shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
-              <p className="font-sans text-xs sm:text-sm text-[#78716C] m-0">
-                No completed revisits yet.
-              </p>
-            </div>
-          ) : (
-            <section
-              aria-label="Completed revisits"
-              className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)] divide-y divide-[#EFECE6]"
-            >
+            )}
+          </WarmScreenPane>
+        )}
+
+        {visitedViews.includes('completed') && (
+          <WarmScreenPane
+            paneState={
+              (activeView === 'completed'
+                ? 'active'
+                : outgoingView === 'completed'
+                ? 'outgoing'
+                : 'hidden') as WarmPaneState
+            }
+            enterX="18%"
+            exitX="18%"
+            transitionKey={viewSeq}
+            onExitDone={() => handleViewExitDone('completed', viewSeq)}
+          >
+            {completedRevisits.length === 0 ? (
+              <div className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl py-12 px-5 text-center shadow-[0_1px_2px_rgba(24,23,21,0.03)]">
+                <p className="font-sans text-xs sm:text-sm text-[#78716C] m-0">
+                  No completed revisits yet.
+                </p>
+              </div>
+            ) : (
+              <section
+                aria-label="Completed revisits"
+                className="bg-[#FFFDF9] border border-[#E4E0D8] rounded-2xl overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)] divide-y divide-[#EFECE6]"
+              >
               {completedRevisits.map((r, idx) => {
                 const subject = subjectMap.get(r.subjectId);
                 const lesson = lessonMap.get(r.lessonId);
@@ -515,11 +550,11 @@ export const RevisitTab = () => {
                   </StaggerItem>
                 );
               })}
-            </section>
-          )}
-        </motion.div>
-      </AnimatePresence>
+              </section>
+            )}
+          </WarmScreenPane>
+        )}
       </div>
     </div>
   );
-};
+});

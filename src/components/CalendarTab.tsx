@@ -1521,7 +1521,7 @@ const DayTimelineView: React.FC<DayTimelineViewProps> = ({
   );
 };
 
-export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit }) => {
+const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit }) => {
   const {
     dailyEntries,
     recurringBlocks,
@@ -5137,4 +5137,6 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({ onNavigateToRevisit })
   );
 };
 
-export default CalendarTab;
+const MemoCalendarTab = React.memo(CalendarTab);
+export { MemoCalendarTab as CalendarTab };
+export default MemoCalendarTab;

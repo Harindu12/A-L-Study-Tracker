@@ -1,6 +1,14 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useDragControls, useReducedMotion } from 'motion/react';
+import {
+  AnimatePresence,
+  animate,
+  motion,
+  useDragControls,
+  useIsomorphicLayoutEffect,
+  useMotionValue,
+  useReducedMotion,
+} from 'motion/react';
 import { useSakugaFeedback } from '../../sakugaFeedback';
 
 export const IOS_SCREEN_SPRING = {
@@ -99,7 +107,7 @@ export const SpringModal: React.FC<SpringModalProps> = ({
   onClose,
   children,
   panelClassName = 'w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 border border-[#E4E0D8] shadow-2xl bg-[#FFFDF9] max-h-[90dvh] overflow-y-auto',
-  backdropClassName = 'fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45 backdrop-blur-xs',
+  backdropClassName = 'fixed inset-0 z-[999] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-[#181715]/45',
   playAudio = true,
   dragDismissMode = 'sheet',
 }) => {
@@ -348,3 +356,210 @@ export const RollingRatio: React.FC<RollingRatioProps> = ({
     </span>
   );
 };
+
+export type WarmPaneState = 'active' | 'outgoing' | 'hidden';
+
+interface WarmScreenPaneProps {
+  paneState: WarmPaneState;
+  enterX: string;
+  exitX: string;
+  transitionKey: number;
+  onExitDone?: () => void;
+  className?: string;
+  children: React.ReactNode;
+}
+
+export const WarmScreenPane: React.FC<WarmScreenPaneProps> = ({
+  paneState,
+  enterX,
+  exitX,
+  transitionKey,
+  onExitDone,
+  className = '',
+  children,
+}) => {
+  const prefersReduced = useReducedMotion();
+  const paneRef = useRef<HTMLDivElement | null>(null);
+  const x = useMotionValue('0%');
+  const opacity = useMotionValue(1);
+
+  const hasMountedRef = useRef(false);
+  const prevStateRef = useRef<WarmPaneState>(paneState);
+  const prevSeqRef = useRef<number>(transitionKey);
+  const stopAnimRef = useRef<(() => void) | null>(null);
+  const onExitDoneRef = useRef(onExitDone);
+  onExitDoneRef.current = onExitDone;
+
+  useIsomorphicLayoutEffect(() => {
+    const el = paneRef.current as (HTMLDivElement & { inert?: boolean }) | null;
+    if (el) {
+      el.inert = paneState !== 'active';
+    }
+  }, [paneState]);
+
+  useIsomorphicLayoutEffect(() => {
+    const stopRunning = () => {
+      if (stopAnimRef.current) {
+        stopAnimRef.current();
+        stopAnimRef.current = null;
+      }
+    };
+
+    const el = paneRef.current;
+
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      prevStateRef.current = paneState;
+      prevSeqRef.current = transitionKey;
+
+      if (transitionKey === 0 || prefersReduced || paneState === 'hidden') {
+        x.set('0%');
+        opacity.set(1);
+        if (el) el.style.willChange = 'auto';
+        return;
+      }
+
+      if (paneState === 'active') {
+        x.set(enterX);
+        opacity.set(0);
+        if (el) el.style.willChange = 'transform, opacity';
+
+        let settledCount = 0;
+        const markSettled = () => {
+          settledCount += 1;
+          if (settledCount >= 2 && paneRef.current) {
+            paneRef.current.style.willChange = 'auto';
+          }
+        };
+
+        const cx = animate(x, '0%', { ...IOS_SCREEN_SPRING, onComplete: markSettled });
+        const co = animate(opacity, 1, { ...IOS_SCREEN_SPRING, onComplete: markSettled });
+        stopAnimRef.current = () => {
+          cx.stop();
+          co.stop();
+        };
+        return () => stopRunning();
+      }
+    }
+
+    const prevState = prevStateRef.current;
+    const seqChanged = prevSeqRef.current !== transitionKey;
+    prevStateRef.current = paneState;
+    prevSeqRef.current = transitionKey;
+
+    if (prevState === 'active' && paneState === 'active' && !seqChanged) {
+      return;
+    }
+    if (prevState === 'hidden' && paneState === 'hidden') {
+      return;
+    }
+
+    stopRunning();
+
+    if (paneState === 'hidden') {
+      x.set('0%');
+      opacity.set(1);
+      if (el) el.style.willChange = 'auto';
+      return;
+    }
+
+    if (paneState === 'active') {
+      if (prefersReduced) {
+        x.set('0%');
+        opacity.set(1);
+        if (el) el.style.willChange = 'auto';
+        return;
+      }
+
+      if (prevState !== 'outgoing') {
+        x.set(enterX);
+        opacity.set(0);
+      }
+      if (el) el.style.willChange = 'transform, opacity';
+
+      let settledCount = 0;
+      const markSettled = () => {
+        settledCount += 1;
+        if (settledCount >= 2 && paneRef.current) {
+          paneRef.current.style.willChange = 'auto';
+        }
+      };
+
+      const cx = animate(x, '0%', { ...IOS_SCREEN_SPRING, onComplete: markSettled });
+      const co = animate(opacity, 1, { ...IOS_SCREEN_SPRING, onComplete: markSettled });
+      stopAnimRef.current = () => {
+        cx.stop();
+        co.stop();
+      };
+      return () => stopRunning();
+    }
+
+    if (paneState === 'outgoing') {
+      if (prefersReduced) {
+        x.set('0%');
+        opacity.set(1);
+        if (el) el.style.willChange = 'auto';
+        onExitDoneRef.current?.();
+        return;
+      }
+
+      if (el) el.style.willChange = 'transform, opacity';
+      let completed = false;
+      let settledCount = 0;
+      let timerId: number | null = null;
+
+      const finishExit = () => {
+        if (completed) return;
+        completed = true;
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+        }
+        if (paneRef.current) paneRef.current.style.willChange = 'auto';
+        onExitDoneRef.current?.();
+      };
+
+      const onOneSettled = () => {
+        settledCount += 1;
+        if (settledCount >= 2) finishExit();
+      };
+
+      const cx = animate(x, exitX, { ...IOS_SCREEN_SPRING, onComplete: onOneSettled });
+      const co = animate(opacity, 0, { ...IOS_SCREEN_SPRING, onComplete: onOneSettled });
+      timerId = window.setTimeout(finishExit, 520);
+
+      stopAnimRef.current = () => {
+        cx.stop();
+        co.stop();
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+        }
+      };
+      return () => stopRunning();
+    }
+  }, [paneState, transitionKey, enterX, exitX, prefersReduced, x, opacity]);
+
+  const layoutClass =
+    paneState === 'outgoing'
+      ? 'w-full absolute inset-x-0 top-0 z-0 pointer-events-none select-none'
+      : paneState === 'hidden'
+      ? 'w-full hidden'
+      : 'w-full relative z-10';
+
+  return (
+    <motion.div
+      ref={paneRef}
+      aria-hidden={paneState !== 'active'}
+      className={className ? `${layoutClass} ${className}` : layoutClass}
+      style={{
+        x,
+        opacity,
+        contain: paneState === 'hidden' ? undefined : 'layout style',
+      }}
+    >
+      {children}
+    </motion.div>
+  );
+};
+

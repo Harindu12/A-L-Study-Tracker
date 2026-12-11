@@ -297,7 +297,7 @@ export const AddTaskComposer: React.FC<AddTaskComposerProps> = ({
       isOpen={isOpen}
       onClose={onClose}
       dragDismissMode="header"
-      backdropClassName="fixed inset-0 z-[999] flex items-stretch sm:items-center justify-center p-0 sm:p-5 bg-[#181715]/45 sm:backdrop-blur-xs"
+      backdropClassName="fixed inset-0 z-[999] flex items-stretch sm:items-center justify-center p-0 sm:p-5 bg-[#181715]/45"
       panelClassName="w-full h-[100dvh] sm:h-auto sm:max-h-[90dvh] sm:max-w-2xl bg-[#F6F4EF] sm:bg-[#FFFDF9] sm:rounded-3xl sm:border sm:border-[#E4E0D8] sm:shadow-2xl flex flex-col overflow-hidden"
     >
       {/* Sticky Top Header (drag handle for dismissing full-screen sheet) */}
@@ -903,7 +903,7 @@ export const AddTaskComposer: React.FC<AddTaskComposerProps> = ({
         </div>
 
         {/* Sticky Thumb-Zone Footer */}
-        <div className="flex-shrink-0 px-4 sm:px-6 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-5 bg-[#FFFDF9]/95 backdrop-blur-md border-t border-[#E4E0D8]">
+        <div className="flex-shrink-0 px-4 sm:px-6 pt-3 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:pb-5 bg-[#FFFDF9] border-t border-[#E4E0D8]">
           <AppButton
             type="submit"
             disabled={isSubmitDisabled}

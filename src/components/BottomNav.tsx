@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Home, CalendarDays, BarChart2, RotateCcw, BookOpen, Plus } from 'lucide-react';
 import { useNavigation, Tab } from '../navigation';
@@ -25,10 +25,18 @@ const TABS: TabItem[] = [
 
 export function useDueRevisitsCount(): number {
   const { revisits, lessons } = useStore();
-  const today = todayStr();
-  return revisits.filter(
-    (r) => !r.done && r.date <= today && lessons.some((l) => l.id === r.lessonId)
-  ).length;
+  return useMemo(() => {
+    const today = todayStr();
+    const lessonIds = new Set(lessons.map((l) => l.id));
+    let count = 0;
+    for (let i = 0; i < revisits.length; i++) {
+      const r = revisits[i];
+      if (!r.done && r.date <= today && lessonIds.has(r.lessonId)) {
+        count++;
+      }
+    }
+    return count;
+  }, [revisits, lessons]);
 }
 
 export function useQuickAddAction() {
@@ -37,7 +45,7 @@ export function useQuickAddAction() {
   const label =
     tab === 'lessons' ? (activeSubjectId ? 'Add Lesson' : 'Add Subject') : 'Add Task';
 
-  const trigger = () => {
+  const trigger = useCallback(() => {
     if (tab === 'calendar') {
       openOverlay('calendar-add-task');
     } else if (tab === 'lessons') {
@@ -45,12 +53,12 @@ export function useQuickAddAction() {
     } else {
       openTabOverlay('calendar', 'calendar-add-task');
     }
-  };
+  }, [tab, activeSubjectId, openOverlay, openTabOverlay]);
 
-  return { label, trigger };
+  return useMemo(() => ({ label, trigger }), [label, trigger]);
 }
 
-export const DesktopNavRail: React.FC = () => {
+export const DesktopNavRail: React.FC = React.memo(() => {
   const { tab, setTab } = useNavigation();
   const dueCount = useDueRevisitsCount();
   const quickAdd = useQuickAddAction();
@@ -178,9 +186,9 @@ export const DesktopNavRail: React.FC = () => {
       </div>
     </aside>
   );
-};
+});
 
-export const BottomNav: React.FC = () => {
+export const BottomNav: React.FC = React.memo(() => {
   const { tab, setTab, activeOverlay } = useNavigation();
   const dueCount = useDueRevisitsCount();
   const quickAdd = useQuickAddAction();
@@ -215,7 +223,7 @@ export const BottomNav: React.FC = () => {
       <nav
         id="bottom-navigation-bar"
         aria-label="Main Navigation"
-        className="pointer-events-auto flex-1 max-w-[332px] h-[56px] px-1.5 rounded-full bg-[#FFFDF9]/92 backdrop-blur-xl border border-[#E4E0D8]/90 shadow-[0_10px_28px_-8px_rgba(24,23,21,0.16),0_2px_6px_rgba(24,23,21,0.06)] grid grid-cols-5 items-center relative"
+        className="pointer-events-auto flex-1 max-w-[332px] h-[56px] px-1.5 rounded-full bg-[#FFFDF9] border border-[#E4E0D8] shadow-[0_10px_28px_-8px_rgba(24,23,21,0.16),0_2px_6px_rgba(24,23,21,0.06)] grid grid-cols-5 items-center relative"
       >
         {/* Sliding Frosted Active Capsule */}
         <div
@@ -306,4 +314,4 @@ export const BottomNav: React.FC = () => {
       </motion.button>
     </div>
   );
-};
+});

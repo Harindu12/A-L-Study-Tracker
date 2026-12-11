@@ -88,7 +88,7 @@ function renderSubjectGlyph(name: string, size = 18) {
   return <BookOpen size={size} strokeWidth={2} />;
 }
 
-export const HomeTab: React.FC = () => {
+export const HomeTab: React.FC = React.memo(() => {
   const {
     subjects,
     lessons,
@@ -833,4 +833,4 @@ export const HomeTab: React.FC = () => {
       </div>
     </div>
   );
-};
+});

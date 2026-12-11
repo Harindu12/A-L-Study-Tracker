@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Subject, Lesson } from '../../types';
 import { useStore } from '../../store';
@@ -54,7 +54,7 @@ interface SubjectCardProps {
   onLongPressSubject: (subject: Subject) => void;
 }
 
-const SubjectCard: React.FC<SubjectCardProps> = ({
+const SubjectCard: React.FC<SubjectCardProps> = React.memo(({
   subj,
   lessons,
   onSelectSubject,
@@ -62,7 +62,7 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
 }) => {
   const { triggerHaptic } = useSakugaFeedback();
   const prefersReduced = useReducedMotion();
-  const metrics = calculateSubjectMetrics(subj, lessons);
+  const metrics = useMemo(() => calculateSubjectMetrics(subj, lessons), [subj, lessons]);
   const isClean =
     metrics.totalPartsAdded > 0 && metrics.watchedPartsCount === metrics.totalPartsAdded;
 
@@ -246,13 +246,13 @@ const SubjectCard: React.FC<SubjectCardProps> = ({
       />
     </motion.div>
   );
-};
+});
 
 interface CurriculumDashboardProps {
   onSelectSubject: (subjectId: string) => void;
 }
 
-export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
+export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = React.memo(({
   onSelectSubject,
 }) => {
   const {
@@ -278,25 +278,46 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
   const deletingSubject =
     activeOverlay === 'curriculum-delete-subject' ? (overlayData as Subject) : null;
 
-  const overallMetrics = calculateCurriculumMetrics(subjects, lessons);
+  const overallMetrics = useMemo(
+    () => calculateCurriculumMetrics(subjects, lessons),
+    [subjects, lessons]
+  );
 
-  let daysRemainingText = 'Set exam date';
-  if (examDate) {
-    const diffDays = calculateDaysRemaining(examDate);
-    if (diffDays > 1) daysRemainingText = `${diffDays} days`;
-    else if (diffDays === 1) daysRemainingText = '1 day';
-    else if (diffDays === 0) daysRemainingText = 'Today';
-    else daysRemainingText = 'Passed';
-  }
+  const lessonsBySubject = useMemo(() => {
+    const map = new Map<string, Lesson[]>();
+    for (const lesson of lessons) {
+      const bucket = map.get(lesson.subjectId);
+      if (bucket) bucket.push(lesson);
+      else map.set(lesson.subjectId, [lesson]);
+    }
+    return map;
+  }, [lessons]);
+
+  const handleLongPressSubject = useCallback(
+    (s: Subject) => openOverlay('curriculum-subject-menu', s),
+    [openOverlay]
+  );
+
+  const { daysRemainingText, weeksLeft } = useMemo(() => {
+    let text = 'Set exam date';
+    let weeks: number | null = null;
+    if (examDate) {
+      const diffDays = calculateDaysRemaining(examDate);
+      if (diffDays > 1) text = `${diffDays} days`;
+      else if (diffDays === 1) text = '1 day';
+      else if (diffDays === 0) text = 'Today';
+      else text = 'Passed';
+      if (diffDays > 0) {
+        weeks = Math.max(1, Math.ceil(diffDays / 7));
+      }
+    }
+    return { daysRemainingText: text, weeksLeft: weeks };
+  }, [examDate]);
 
   const overallPercent =
     overallMetrics.totalPartsAdded > 0
       ? Math.round((overallMetrics.totalWatchedVideos / overallMetrics.totalPartsAdded) * 100)
       : 0;
-  const weeksLeft =
-    examDate && calculateDaysRemaining(examDate) > 0
-      ? Math.max(1, Math.ceil(calculateDaysRemaining(examDate) / 7))
-      : null;
 
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
@@ -392,9 +413,9 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
               <StaggerItem key={subj.id} index={idx}>
                 <SubjectCard
                   subj={subj}
-                  lessons={lessons}
+                  lessons={lessonsBySubject.get(subj.id) || []}
                   onSelectSubject={onSelectSubject}
-                  onLongPressSubject={(s) => openOverlay('curriculum-subject-menu', s)}
+                  onLongPressSubject={handleLongPressSubject}
                 />
               </StaggerItem>
             ))}
@@ -455,4 +476,4 @@ export const CurriculumDashboard: React.FC<CurriculumDashboardProps> = ({
       />
     </div>
   );
-};
+});

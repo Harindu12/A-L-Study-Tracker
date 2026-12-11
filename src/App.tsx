@@ -1,32 +1,17 @@
-import React from 'react';
-import { AnimatePresence, MotionConfig, motion, useReducedMotion } from 'motion/react';
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { MotionConfig, motion, useReducedMotion } from 'motion/react';
 import { HomeTab } from './components/HomeTab';
 import { CalendarTab } from './components/CalendarTab';
 import { StatsTab } from './components/StatsTab';
 import { RevisitTab } from './components/RevisitTab';
 import { LessonsTab } from './components/LessonsTab';
 import { BottomNav, DesktopNavRail, useQuickAddAction } from './components/BottomNav';
-import { NavigationProvider, useNavigation } from './navigation';
+import { NavigationProvider, Tab, useNavigation } from './navigation';
 import { SakugaFeedbackProvider, useSakugaFeedback } from './sakugaFeedback';
 import { AppButton } from './components/ui/Controls';
-import { IOS_SCREEN_SPRING, IOS_TAP_SPRING } from './components/ui/MotionPrimitives';
+import { IOS_TAP_SPRING, WarmPaneState, WarmScreenPane } from './components/ui/MotionPrimitives';
 import { useStore } from './store';
 import { ArrowLeft, Plus } from 'lucide-react';
-
-const tabSlideVariants = {
-  enter: (dir: number) => ({
-    opacity: 0,
-    x: dir > 0 ? '22%' : '-22%',
-  }),
-  center: {
-    opacity: 1,
-    x: 0,
-  },
-  exit: (dir: number) => ({
-    opacity: 0,
-    x: dir > 0 ? '-16%' : '16%',
-  }),
-};
 
 function AppContent() {
   const { tab, setTab, activeSubjectId, closeSubject, tabDirection } = useNavigation();
@@ -34,6 +19,47 @@ function AppContent() {
   const quickAdd = useQuickAddAction();
   const { playUiSound, triggerHaptic } = useSakugaFeedback();
   const prefersReduced = useReducedMotion();
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const tabScrollTopRef = useRef<Partial<Record<Tab, number>>>({});
+
+  const [visitedTabs, setVisitedTabs] = useState<Tab[]>(() => [tab]);
+  const [prevTabSnapshot, setPrevTabSnapshot] = useState<Tab>(tab);
+  const [outgoingTab, setOutgoingTab] = useState<Tab | null>(null);
+  const [transitionSeq, setTransitionSeq] = useState(0);
+  const transitionSeqRef = useRef(0);
+
+  if (tab !== prevTabSnapshot) {
+    if (mainScrollRef.current) {
+      tabScrollTopRef.current[prevTabSnapshot] = mainScrollRef.current.scrollTop;
+    }
+    const nextSeq = transitionSeq + 1;
+    transitionSeqRef.current = nextSeq;
+    setPrevTabSnapshot(tab);
+    setOutgoingTab(prevTabSnapshot);
+    setTransitionSeq(nextSeq);
+    if (!visitedTabs.includes(tab)) {
+      setVisitedTabs((prev) => (prev.includes(tab) ? prev : [...prev, tab]));
+    }
+  }
+
+  useLayoutEffect(() => {
+    const mainEl = mainScrollRef.current;
+    if (!mainEl || transitionSeq === 0) return;
+    const savedTop = tabScrollTopRef.current[tab] ?? 0;
+    if (Math.abs(mainEl.scrollTop - savedTop) > 1) {
+      mainEl.scrollTop = savedTop;
+    }
+  }, [tab, transitionSeq]);
+
+  const handleTabExitDone = useCallback((exitingTab: Tab, seqAtStart: number) => {
+    if (seqAtStart !== transitionSeqRef.current) return;
+    setOutgoingTab((curr) => (curr === exitingTab ? null : curr));
+  }, []);
+
+  const handleNavigateToRevisit = useCallback(() => {
+    setTab('revisit');
+  }, [setTab]);
 
   const activeSubject =
     tab === 'lessons' && activeSubjectId
@@ -48,6 +74,17 @@ function AppContent() {
     return 'Stats';
   };
 
+  const enterX = tabDirection > 0 ? '22%' : '-22%';
+  const exitX = tabDirection > 0 ? '-16%' : '16%';
+
+  const renderTabContent = (tabId: Tab) => {
+    if (tabId === 'home') return <HomeTab />;
+    if (tabId === 'calendar') return <CalendarTab onNavigateToRevisit={handleNavigateToRevisit} />;
+    if (tabId === 'stats') return <StatsTab />;
+    if (tabId === 'revisit') return <RevisitTab />;
+    return <LessonsTab scrollContainerRef={mainScrollRef} />;
+  };
+
   return (
     <div className="h-[100dvh] min-h-screen bg-[#F6F4EF] text-[#181715] relative font-sans antialiased overflow-x-clip flex flex-col md:flex-row">
       {/* Persistent Desktop / Tablet Left Navigation Rail */}
@@ -55,8 +92,8 @@ function AppContent() {
 
       {/* Main Responsive Viewport */}
       <div className="flex-1 min-w-0 h-full flex flex-col overflow-x-clip bg-[#F6F4EF]">
-        {/* Mobile Sticky Compact Header (48px — single thumb-zone FAB lives in BottomNav) */}
-        <header className="md:hidden sticky top-0 z-30 h-[48px] px-4 bg-[#F6F4EF]/94 backdrop-blur-md border-b border-[#E4E0D8]/80 flex items-center justify-between gap-3 flex-shrink-0">
+        {/* Mobile Sticky Compact Header (48px — exact solid #F6F4EF to prevent GPU blur stalls) */}
+        <header className="md:hidden sticky top-0 z-30 h-[48px] px-4 bg-[#F6F4EF] border-b border-[#E4E0D8] flex items-center justify-between gap-3 flex-shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {activeSubject && (
               <motion.button
@@ -81,7 +118,10 @@ function AppContent() {
         </header>
 
         {/* Scrollable Content Region */}
-        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-clip scrollbar-hide">
+        <main
+          ref={mainScrollRef}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-clip scrollbar-hide"
+        >
           <div className="max-w-5xl lg:max-w-6xl mx-auto w-full px-4 md:px-7 lg:px-8 pt-3.5 md:pt-7 pb-24 md:pb-10 flex flex-col">
             {/* Desktop Clean Top Bar (for non-subject views; SubjectLessonList renders its own back header on desktop) */}
             {!(tab === 'lessons' && activeSubject) && (
@@ -101,25 +141,25 @@ function AppContent() {
               </div>
             )}
 
-            <div className="relative w-full">
-              <AnimatePresence mode="popLayout" initial={false} custom={tabDirection}>
-                <motion.div
-                  key={tab}
-                  custom={tabDirection}
-                  variants={prefersReduced ? undefined : tabSlideVariants}
-                  initial={prefersReduced ? false : 'enter'}
-                  animate={prefersReduced ? { opacity: 1, x: 0 } : 'center'}
-                  exit={prefersReduced ? { opacity: 0 } : 'exit'}
-                  transition={prefersReduced ? { duration: 0 } : IOS_SCREEN_SPRING}
-                  className="w-full"
-                >
-                  {tab === 'home' && <HomeTab />}
-                  {tab === 'calendar' && <CalendarTab onNavigateToRevisit={() => setTab('revisit')} />}
-                  {tab === 'stats' && <StatsTab />}
-                  {tab === 'revisit' && <RevisitTab />}
-                  {tab === 'lessons' && <LessonsTab />}
-                </motion.div>
-              </AnimatePresence>
+            <div className={`relative w-full ${outgoingTab ? 'overflow-hidden' : 'overflow-x-clip'}`}>
+              {visitedTabs.map((tabId) => {
+                const paneState: WarmPaneState =
+                  tab === tabId ? 'active' : outgoingTab === tabId ? 'outgoing' : 'hidden';
+                const seqSnapshot = transitionSeq;
+
+                return (
+                  <WarmScreenPane
+                    key={tabId}
+                    paneState={paneState}
+                    enterX={enterX}
+                    exitX={exitX}
+                    transitionKey={transitionSeq}
+                    onExitDone={() => handleTabExitDone(tabId, seqSnapshot)}
+                  >
+                    {renderTabContent(tabId)}
+                  </WarmScreenPane>
+                );
+              })}
             </div>
           </div>
         </main>

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 
 export type Tab = 'home' | 'calendar' | 'stats' | 'revisit' | 'lessons';
 
@@ -280,24 +280,41 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     window.history.back();
   }, []);
 
+  const contextValue = useMemo<NavigationContextType>(
+    () => ({
+      tab: navState.tab,
+      tabDirection,
+      setTab,
+      activeSubjectId: navState.subjectId,
+      openSubject,
+      closeSubject,
+      activeOverlay: navState.overlay,
+      overlayData: navState.overlayData,
+      openOverlay,
+      openTabOverlay,
+      closeOverlay,
+      goBack,
+      isPopping,
+    }),
+    [
+      navState.tab,
+      tabDirection,
+      setTab,
+      navState.subjectId,
+      openSubject,
+      closeSubject,
+      navState.overlay,
+      navState.overlayData,
+      openOverlay,
+      openTabOverlay,
+      closeOverlay,
+      goBack,
+      isPopping,
+    ]
+  );
+
   return (
-    <NavigationContext.Provider
-      value={{
-        tab: navState.tab,
-        tabDirection,
-        setTab,
-        activeSubjectId: navState.subjectId,
-        openSubject,
-        closeSubject,
-        activeOverlay: navState.overlay,
-        overlayData: navState.overlayData,
-        openOverlay,
-        openTabOverlay,
-        closeOverlay,
-        goBack,
-        isPopping,
-      }}
-    >
+    <NavigationContext.Provider value={contextValue}>
       {children}
     </NavigationContext.Provider>
   );

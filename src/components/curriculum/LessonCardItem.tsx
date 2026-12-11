@@ -44,10 +44,10 @@ import { todayStr } from '../../utils';
 interface LessonCardItemProps {
   lesson: Lesson;
   isExpanded: boolean;
-  onToggleExpand: () => void;
+  onToggleExpand: (lessonId: string) => void;
 }
 
-export const LessonCardItem: React.FC<LessonCardItemProps> = ({
+export const LessonCardItem: React.FC<LessonCardItemProps> = React.memo(({
   lesson,
   isExpanded,
   onToggleExpand,
@@ -197,7 +197,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
     }
     playUiSound(isExpanded ? 'close' : 'open');
     triggerHaptic('light');
-    onToggleExpand();
+    onToggleExpand(lesson.id);
   };
 
   const parts = lesson.parts || [];
@@ -554,6 +554,7 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
   return (
     <>
       <div
+        style={{ contain: 'layout style' }}
         className="rounded-2xl border border-[#E4E0D8] bg-[#FFFDF9] hover:border-[#D6D1C7] transition-colors select-none overflow-visible shadow-[0_1px_2px_rgba(24,23,21,0.03)]"
       >
         {/* Collapsed Card Main Row */}
@@ -1614,4 +1615,4 @@ export const LessonCardItem: React.FC<LessonCardItemProps> = ({
       </SpringModal>
     </>
   );
-};
+});

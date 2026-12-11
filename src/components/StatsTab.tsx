@@ -56,7 +56,7 @@ interface SubjectPaceData {
   totalParts: number;
 }
 
-export const StatsTab: React.FC = () => {
+export const StatsTab: React.FC = React.memo(() => {
   const { subjects, lessons, dailyEntries, revisits, examDate, updateSubject } = useStore();
   const { activeOverlay, overlayData, openOverlay, closeOverlay } = useNavigation();
   const { showToast } = useSakugaFeedback();
@@ -860,4 +860,4 @@ export const StatsTab: React.FC = () => {
       </SpringModal>
     </div>
   );
-};
+});

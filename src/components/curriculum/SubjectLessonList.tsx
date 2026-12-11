@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { Subject } from '../../types';
 import { useStore } from '../../store';
@@ -94,9 +94,10 @@ export const AddLessonModal: React.FC<AddLessonModalProps> = ({
 interface SubjectLessonListProps {
   subject: Subject;
   onBack: () => void;
+  isActive?: boolean;
 }
 
-export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, onBack }) => {
+export const SubjectLessonList: React.FC<SubjectLessonListProps> = React.memo(({ subject, onBack, isActive = true }) => {
   const { subjects, lessons, addLesson } = useStore();
   const { activeOverlay, openOverlay, closeOverlay } = useNavigation();
   const { playUiSound, triggerHaptic, showToast } = useSakugaFeedback();
@@ -104,17 +105,26 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
 
   const [expandedLessonIds, setExpandedLessonIds] = useState<Record<string, boolean>>({});
 
-  const toggleExpandLesson = (lessonId: string) => {
+  const toggleExpandLesson = useCallback((lessonId: string) => {
     setExpandedLessonIds((prev) => ({
       ...prev,
       [lessonId]: !prev[lessonId],
     }));
-  };
+  }, []);
 
-  const subjectLessons = lessons.filter((l) => l.subjectId === subject.id);
-  const metrics = calculateSubjectMetrics(subject, lessons);
-  const accentColor = getSubjectColorById(subject.id, subjects);
-  const isAddModalOpen = activeOverlay === 'curriculum-add-lesson';
+  const subjectLessons = useMemo(
+    () => lessons.filter((l) => l.subjectId === subject.id),
+    [lessons, subject.id]
+  );
+  const metrics = useMemo(
+    () => calculateSubjectMetrics(subject, subjectLessons),
+    [subject, subjectLessons]
+  );
+  const accentColor = useMemo(
+    () => getSubjectColorById(subject.id, subjects),
+    [subject.id, subjects]
+  );
+  const isAddModalOpen = isActive && activeOverlay === 'curriculum-add-lesson';
 
   const handleAddLesson = (name: string) => {
     addLesson({
@@ -219,7 +229,7 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
               <LessonCardItem
                 lesson={lesson}
                 isExpanded={!!expandedLessonIds[lesson.id]}
-                onToggleExpand={() => toggleExpandLesson(lesson.id)}
+                onToggleExpand={toggleExpandLesson}
               />
             </StaggerItem>
           ))
@@ -236,4 +246,4 @@ export const SubjectLessonList: React.FC<SubjectLessonListProps> = ({ subject, o
       />
     </div>
   );
-};
+});

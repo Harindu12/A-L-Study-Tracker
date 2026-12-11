@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo, ReactNode } from 'react';
 import {
   Subject,
   Lesson,
@@ -364,6 +364,42 @@ const cleanState = (raw: any): AppState => {
   };
 };
 
+const syncDailyEntriesForLessonParts = (
+  entries: Record<string, DailyEntry>,
+  lessonId: string,
+  parts: LessonPart[]
+): Record<string, DailyEntry> => {
+  const partWatchedMap = new Map(parts.map((p) => [p.id, !!p.watched]));
+  let changed = false;
+  const nextEntries: Record<string, DailyEntry> = {};
+
+  for (const [dateStr, entry] of Object.entries(entries)) {
+    if (!Array.isArray(entry.subjects) || entry.subjects.length === 0) {
+      nextEntries[dateStr] = entry;
+      continue;
+    }
+    let entryChanged = false;
+    const updatedSubjects = entry.subjects.map((s) => {
+      if (s.lessonId === lessonId && s.partId && partWatchedMap.has(s.partId)) {
+        const targetWatched = partWatchedMap.get(s.partId)!;
+        if (s.studied !== targetWatched) {
+          entryChanged = true;
+          return { ...s, studied: targetWatched };
+        }
+      }
+      return s;
+    });
+    if (entryChanged) {
+      changed = true;
+      nextEntries[dateStr] = { ...entry, subjects: updatedSubjects };
+    } else {
+      nextEntries[dateStr] = entry;
+    }
+  }
+
+  return changed ? nextEntries : entries;
+};
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const StoreProvider = ({ children }: { children: ReactNode }) => {
@@ -375,6 +411,8 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
   stateRef.current = state;
   const inFlightLessonsRef = useRef<Set<string>>(new Set());
   const autoAttemptedSigRef = useRef<Record<string, string>>({});
+
+  const dirtyPersistRef = useRef(false);
 
   useEffect(() => {
     const saved = localStorage.getItem(STORAGE_KEY);
@@ -389,20 +427,66 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     setIsLoaded(true);
   }, []);
 
-  useEffect(() => {
-    if (isLoaded) {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  const flushPersist = useCallback(() => {
+    if (!dirtyPersistRef.current) return;
+    dirtyPersistRef.current = false;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateRef.current));
+    } catch {
+      // Ignore storage quota errors
     }
-  }, [state, isLoaded]);
+  }, []);
 
-  const addSubject = (subject: Omit<Subject, 'id'>) => {
+  useEffect(() => {
+    if (!isLoaded || typeof window === 'undefined') return;
+    dirtyPersistRef.current = true;
+
+    let idleId: number | null = null;
+    let timerId: number | null = null;
+
+    if ('requestIdleCallback' in window) {
+      idleId = (window as unknown as {
+        requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number;
+      }).requestIdleCallback(() => flushPersist(), { timeout: 400 });
+    } else {
+      timerId = globalThis.setTimeout(() => flushPersist(), 180) as unknown as number;
+    }
+
+    return () => {
+      if (idleId !== null && 'cancelIdleCallback' in window) {
+        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) {
+        globalThis.clearTimeout(timerId);
+      }
+    };
+  }, [state, isLoaded, flushPersist]);
+
+  useEffect(() => {
+    const handleVisibilityOrUnload = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPersist();
+      }
+    };
+    window.addEventListener('pagehide', flushPersist);
+    window.addEventListener('beforeunload', flushPersist);
+    document.addEventListener('visibilitychange', handleVisibilityOrUnload);
+    return () => {
+      flushPersist();
+      window.removeEventListener('pagehide', flushPersist);
+      window.removeEventListener('beforeunload', flushPersist);
+      document.removeEventListener('visibilitychange', handleVisibilityOrUnload);
+    };
+  }, [flushPersist]);
+
+  const addSubject = useCallback((subject: Omit<Subject, 'id'>) => {
     setState((prev) => ({
       ...prev,
       subjects: [...prev.subjects, { ...subject, name: subject.name.trim(), id: Math.random().toString(36).slice(2, 10) }],
     }));
-  };
+  }, []);
 
-  const updateSubject = (id: string, updates: Partial<Subject>) => {
+  const updateSubject = useCallback((id: string, updates: Partial<Subject>) => {
     setState((prev) => ({
       ...prev,
       subjects: prev.subjects.map((s) =>
@@ -415,9 +499,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
           : s
       ),
     }));
-  };
+  }, []);
 
-  const deleteSubject = (id: string) => {
+  const deleteSubject = useCallback((id: string) => {
     setState((prev) => {
       const cleanedEntries: Record<string, DailyEntry> = {};
       for (const [dateStr, entry] of Object.entries<DailyEntry>(prev.dailyEntries)) {
@@ -439,9 +523,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         dailyEntries: cleanedEntries,
       };
     });
-  };
+  }, []);
 
-  const addLesson = (lesson: Omit<Lesson, 'id' | 'done' | 'confidence' | 'completedDate'>) => {
+  const addLesson = useCallback((lesson: Omit<Lesson, 'id' | 'done' | 'confidence' | 'completedDate'>) => {
     setState((prev) => ({
       ...prev,
       lessons: [
@@ -465,9 +549,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         },
       ],
     }));
-  };
+  }, []);
 
-  const deleteLesson = (id: string) => {
+  const deleteLesson = useCallback((id: string) => {
     setState((prev) => {
       const cleanedEntries: Record<string, DailyEntry> = {};
       for (const [dateStr, entry] of Object.entries<DailyEntry>(prev.dailyEntries)) {
@@ -485,14 +569,14 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         dailyEntries: cleanedEntries,
       };
     });
-  };
+  }, []);
 
-  const setExamDate = (date: string) => {
+  const setExamDate = useCallback((date: string) => {
     setState((prev) => ({
       ...prev,
       examDate: date,
     }));
-  };
+  }, []);
 
   const setRevisitLanguage = useCallback((lang: StudySheetLanguage) => {
     setState((prev) => ({
@@ -501,7 +585,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     }));
   }, []);
 
-  const updateLesson = (id: string, updates: Partial<Lesson>) => {
+  const updateLesson = useCallback((id: string, updates: Partial<Lesson>) => {
     setState((prev) => {
       const cleanUpdates = { ...updates };
       if (typeof cleanUpdates.name === 'string') {
@@ -518,45 +602,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         revisits,
       };
     });
-  };
+  }, []);
 
-  const syncDailyEntriesForLessonParts = (
-    entries: Record<string, DailyEntry>,
-    lessonId: string,
-    parts: LessonPart[]
-  ): Record<string, DailyEntry> => {
-    const partWatchedMap = new Map(parts.map((p) => [p.id, !!p.watched]));
-    let changed = false;
-    const nextEntries: Record<string, DailyEntry> = {};
-
-    for (const [dateStr, entry] of Object.entries(entries)) {
-      if (!Array.isArray(entry.subjects) || entry.subjects.length === 0) {
-        nextEntries[dateStr] = entry;
-        continue;
-      }
-      let entryChanged = false;
-      const updatedSubjects = entry.subjects.map((s) => {
-        if (s.lessonId === lessonId && s.partId && partWatchedMap.has(s.partId)) {
-          const targetWatched = partWatchedMap.get(s.partId)!;
-          if (s.studied !== targetWatched) {
-            entryChanged = true;
-            return { ...s, studied: targetWatched };
-          }
-        }
-        return s;
-      });
-      if (entryChanged) {
-        changed = true;
-        nextEntries[dateStr] = { ...entry, subjects: updatedSubjects };
-      } else {
-        nextEntries[dateStr] = entry;
-      }
-    }
-
-    return changed ? nextEntries : entries;
-  };
-
-  const updateLessonParts = (id: string, parts: LessonPart[]) => {
+  const updateLessonParts = useCallback((id: string, parts: LessonPart[]) => {
     setState((prev) => {
       const lesson = prev.lessons.find((l) => l.id === id);
       if (!lesson) return prev;
@@ -637,9 +685,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         dailyEntries: syncedEntries,
       };
     });
-  };
+  }, []);
 
-  const markLessonDone = (id: string, date: string) => {
+  const markLessonDone = useCallback((id: string, date: string) => {
     setState((prev) => {
       const lesson = prev.lessons.find((l) => l.id === id);
       if (!lesson) return prev;
@@ -698,16 +746,16 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         dailyEntries: syncedEntries,
       };
     });
-  };
+  }, []);
 
-  const updateRevisit = (id: string, updates: Partial<Revisit>) => {
+  const updateRevisit = useCallback((id: string, updates: Partial<Revisit>) => {
     setState((prev) => ({
       ...prev,
       revisits: prev.revisits.map((r) => (r.id === id ? { ...r, ...updates } : r)),
     }));
-  };
+  }, []);
 
-  const saveDailyEntry = (date: string, entry: DailyEntry) => {
+  const saveDailyEntry = useCallback((date: string, entry: DailyEntry) => {
     setState((prev) => {
       return {
         ...prev,
@@ -717,9 +765,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         },
       };
     });
-  };
+  }, []);
 
-  const addRecurringBlock = (block: Omit<RecurringBlock, 'id'>): RecurringBlock => {
+  const addRecurringBlock = useCallback((block: Omit<RecurringBlock, 'id'>): RecurringBlock => {
     const created: RecurringBlock = {
       ...block,
       id: Math.random().toString(36).slice(2, 10),
@@ -731,81 +779,77 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       recurringBlocks: [...(prev.recurringBlocks || []), created],
     }));
     return created;
-  };
+  }, []);
 
-  const updateRecurringBlock = (
-    id: string,
-    updates: Partial<Omit<RecurringBlock, 'id'>>
-  ) => {
-    setState((prev) => {
-      const nextRecurring = (prev.recurringBlocks || []).map((b) =>
-        b.id === id
-          ? {
-              ...b,
-              ...updates,
-              task: updates.task !== undefined ? updates.task.trim() : b.task,
-              daysOfWeek:
-                updates.daysOfWeek !== undefined
-                  ? Array.from(new Set(updates.daysOfWeek)).filter((d) => d >= 0 && d <= 6)
-                  : b.daysOfWeek,
-            }
-          : b
-      );
-      const updatedRule = nextRecurring.find((b) => b.id === id);
+  const updateRecurringBlock = useCallback(
+    (id: string, updates: Partial<Omit<RecurringBlock, 'id'>>) => {
+      setState((prev) => {
+        const nextRecurring = (prev.recurringBlocks || []).map((b) =>
+          b.id === id
+            ? {
+                ...b,
+                ...updates,
+                task: updates.task !== undefined ? updates.task.trim() : b.task,
+                daysOfWeek:
+                  updates.daysOfWeek !== undefined
+                    ? Array.from(new Set(updates.daysOfWeek)).filter((d) => d >= 0 && d <= 6)
+                    : b.daysOfWeek,
+              }
+            : b
+        );
+        const updatedRule = nextRecurring.find((b) => b.id === id);
 
-      // Sync non-overridden materialized blocks so edits to title/time/duration/subject
-      // propagate cleanly without wiping existing completion check-offs or single-day edits.
-      const shouldSyncFields =
-        updates.task !== undefined ||
-        updates.subjectId !== undefined ||
-        updates.category !== undefined ||
-        updates.startTime !== undefined ||
-        updates.duration !== undefined;
+        const shouldSyncFields =
+          updates.task !== undefined ||
+          updates.subjectId !== undefined ||
+          updates.category !== undefined ||
+          updates.startTime !== undefined ||
+          updates.duration !== undefined;
 
-      let nextDailyEntries = prev.dailyEntries;
-      if (updatedRule && shouldSyncFields) {
-        let mutated = false;
-        const cloned: Record<string, DailyEntry> = { ...prev.dailyEntries };
-        for (const [dateKey, entry] of Object.entries(prev.dailyEntries) as [string, DailyEntry][]) {
-          if (!entry?.hours?.length) continue;
-          const hasMatch = entry.hours.some(
-            (h) => h.recurringId === id && !h.isRecurringOverride
-          );
-          if (!hasMatch) continue;
-          mutated = true;
-          cloned[dateKey] = {
-            ...entry,
-            hours: entry.hours.map((h) =>
-              h.recurringId === id && !h.isRecurringOverride
-                ? {
-                    ...h,
-                    task: updatedRule.task,
-                    subjectId: updatedRule.subjectId,
-                    category: updatedRule.category,
-                    startTime: updatedRule.startTime,
-                    duration: updatedRule.duration,
-                  }
-                : h
-            ),
-          };
+        let nextDailyEntries = prev.dailyEntries;
+        if (updatedRule && shouldSyncFields) {
+          let mutated = false;
+          const cloned: Record<string, DailyEntry> = { ...prev.dailyEntries };
+          for (const [dateKey, entry] of Object.entries(prev.dailyEntries) as [string, DailyEntry][]) {
+            if (!entry?.hours?.length) continue;
+            const hasMatch = entry.hours.some(
+              (h) => h.recurringId === id && !h.isRecurringOverride
+            );
+            if (!hasMatch) continue;
+            mutated = true;
+            cloned[dateKey] = {
+              ...entry,
+              hours: entry.hours.map((h) =>
+                h.recurringId === id && !h.isRecurringOverride
+                  ? {
+                      ...h,
+                      task: updatedRule.task,
+                      subjectId: updatedRule.subjectId,
+                      category: updatedRule.category,
+                      startTime: updatedRule.startTime,
+                      duration: updatedRule.duration,
+                    }
+                  : h
+              ),
+            };
+          }
+          if (mutated) {
+            nextDailyEntries = cloned;
+          }
         }
-        if (mutated) {
-          nextDailyEntries = cloned;
-        }
-      }
 
-      return {
-        ...prev,
-        recurringBlocks: nextRecurring,
-        dailyEntries: nextDailyEntries,
-      };
-    });
-  };
+        return {
+          ...prev,
+          recurringBlocks: nextRecurring,
+          dailyEntries: nextDailyEntries,
+        };
+      });
+    },
+    []
+  );
 
-  const deleteRecurringBlock = (id: string) => {
+  const deleteRecurringBlock = useCallback((id: string) => {
     setState((prev) => {
-      // Preserve already-completed historical logs so past studied time stays accurate,
-      // while detaching recurringId and dropping uncompleted materialized occurrences.
       let mutated = false;
       const cloned: Record<string, DailyEntry> = { ...prev.dailyEntries };
       for (const [dateKey, entry] of Object.entries(prev.dailyEntries) as [string, DailyEntry][]) {
@@ -829,9 +873,9 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         dailyEntries: mutated ? cloned : prev.dailyEntries,
       };
     });
-  };
+  }, []);
 
-  const importState = (rawPayload: unknown): BackupImportResult => {
+  const importState = useCallback((rawPayload: unknown): BackupImportResult => {
     if (!rawPayload || typeof rawPayload !== 'object') {
       return { ok: false, error: 'Invalid backup file format.' };
     }
@@ -876,7 +920,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         days: Object.keys(cleaned.dailyEntries).length,
       },
     };
-  };
+  }, []);
 
   const postRevisitJson = async <T,>(
     endpoint: string,
@@ -1376,37 +1420,63 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     }));
   }, []);
 
+  const storeContextValue = useMemo<AppContextType>(
+    () => ({
+      ...state,
+      addSubject,
+      updateSubject,
+      deleteSubject,
+      addLesson,
+      updateLesson,
+      updateLessonParts,
+      deleteLesson,
+      markLessonDone,
+      updateRevisit,
+      saveDailyEntry,
+      updateDailyEntry: saveDailyEntry,
+      addRecurringBlock,
+      updateRecurringBlock,
+      deleteRecurringBlock,
+      setExamDate,
+      revisitLanguage: state.revisitLanguage === 'en' ? 'en' : 'si',
+      setRevisitLanguage,
+      importState,
+      studySheetStatus,
+      analyzeLessonForRevisit,
+      togglePartFocusFlag,
+      updatePartNote,
+      updateLessonNotes,
+    }),
+    [
+      state,
+      addSubject,
+      updateSubject,
+      deleteSubject,
+      addLesson,
+      updateLesson,
+      updateLessonParts,
+      deleteLesson,
+      markLessonDone,
+      updateRevisit,
+      saveDailyEntry,
+      addRecurringBlock,
+      updateRecurringBlock,
+      deleteRecurringBlock,
+      setExamDate,
+      setRevisitLanguage,
+      importState,
+      studySheetStatus,
+      analyzeLessonForRevisit,
+      togglePartFocusFlag,
+      updatePartNote,
+      updateLessonNotes,
+    ]
+  );
+
   if (!isLoaded) return null;
 
   return (
-    <AppContext.Provider
-      value={{
-        ...state,
-        addSubject,
-        updateSubject,
-        deleteSubject,
-        addLesson,
-        updateLesson,
-        updateLessonParts,
-        deleteLesson,
-        markLessonDone,
-        updateRevisit,
-        saveDailyEntry,
-        updateDailyEntry: saveDailyEntry,
-        addRecurringBlock,
-        updateRecurringBlock,
-        deleteRecurringBlock,
-        setExamDate,
-        revisitLanguage: state.revisitLanguage === 'en' ? 'en' : 'si',
-        setRevisitLanguage,
-        importState,
-        studySheetStatus,
-        analyzeLessonForRevisit,
-        togglePartFocusFlag,
-        updatePartNote,
-        updateLessonNotes,
-      }}
-    >
+    <AppContext.Provider value={storeContextValue}>
       {children}
     </AppContext.Provider>
   );
