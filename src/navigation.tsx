@@ -15,6 +15,7 @@ export interface HistoryNavState {
   appletNavId: string;
   tab: Tab;
   subjectId: string | null;
+  revisitLessonId: string | null;
   overlay: string | null;
   overlayData?: any;
   depth: number;
@@ -27,6 +28,9 @@ interface NavigationContextType {
   activeSubjectId: string | null;
   openSubject: (subjectId: string) => void;
   closeSubject: () => void;
+  activeRevisitLessonId: string | null;
+  openRevisitLesson: (lessonId: string) => void;
+  closeRevisitLesson: () => void;
   activeOverlay: string | null;
   overlayData: any;
   openOverlay: (overlay: string, data?: any) => void;
@@ -44,12 +48,17 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [navState, setNavState] = useState<HistoryNavState>(() => {
     const raw = window.history.state as HistoryNavState | null;
     if (raw && raw.appletNavId === APPLET_NAV_ID) {
-      return raw;
+      return {
+        ...raw,
+        subjectId: raw.subjectId ?? null,
+        revisitLessonId: raw.revisitLessonId ?? null,
+      };
     }
     return {
       appletNavId: APPLET_NAV_ID,
       tab: 'home',
       subjectId: null,
+      revisitLessonId: null,
       overlay: null,
       overlayData: null,
       depth: 0,
@@ -72,6 +81,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         appletNavId: APPLET_NAV_ID,
         tab: 'home',
         subjectId: null,
+        revisitLessonId: null,
         overlay: null,
         overlayData: null,
         depth: 0,
@@ -89,8 +99,13 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (state.tab !== prevTab) {
           setTabDirection(computeTabDirection(prevTab, state.tab));
         }
-        navStateRef.current = state;
-        setNavState(state);
+        const normalizedState: HistoryNavState = {
+          ...state,
+          subjectId: state.subjectId ?? null,
+          revisitLessonId: state.revisitLessonId ?? null,
+        };
+        navStateRef.current = normalizedState;
+        setNavState(normalizedState);
       } else {
         if ('home' !== prevTab) {
           setTabDirection(computeTabDirection(prevTab, 'home'));
@@ -99,6 +114,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           appletNavId: APPLET_NAV_ID,
           tab: 'home',
           subjectId: null,
+          revisitLessonId: null,
           overlay: null,
           overlayData: null,
           depth: 0,
@@ -127,7 +143,12 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const setTab = useCallback((newTab: Tab) => {
     const current = navStateRef.current;
-    if (current.tab === newTab && current.subjectId === null && current.overlay === null) {
+    if (
+      current.tab === newTab &&
+      current.subjectId === null &&
+      current.revisitLessonId === null &&
+      current.overlay === null
+    ) {
       return;
     }
 
@@ -139,6 +160,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       appletNavId: APPLET_NAV_ID,
       tab: newTab,
       subjectId: null,
+      revisitLessonId: null,
       overlay: null,
       overlayData: null,
       depth: current.depth + 1,
@@ -163,6 +185,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       appletNavId: APPLET_NAV_ID,
       tab: 'lessons',
       subjectId,
+      revisitLessonId: null,
       overlay: null,
       overlayData: null,
       depth: current.depth + 1,
@@ -206,6 +229,68 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
+  const openRevisitLesson = useCallback((lessonId: string) => {
+    const current = navStateRef.current;
+    if (
+      current.tab === 'revisit' &&
+      current.revisitLessonId === lessonId &&
+      current.overlay === null
+    ) {
+      return;
+    }
+
+    if (current.tab !== 'revisit') {
+      setTabDirection(computeTabDirection(current.tab, 'revisit'));
+    }
+
+    const next: HistoryNavState = {
+      appletNavId: APPLET_NAV_ID,
+      tab: 'revisit',
+      subjectId: null,
+      revisitLessonId: lessonId,
+      overlay: null,
+      overlayData: null,
+      depth: current.depth + 1,
+    };
+
+    window.history.pushState(next, '');
+    navStateRef.current = next;
+    setNavState(next);
+  }, []);
+
+  const closeRevisitLesson = useCallback(() => {
+    const current = navStateRef.current;
+    if (current.revisitLessonId === null) return;
+
+    if (!isPoppingRef.current && current.depth > 0) {
+      const steps = current.overlay ? 2 : 1;
+      const next: HistoryNavState = {
+        ...current,
+        revisitLessonId: null,
+        overlay: null,
+        overlayData: null,
+        depth: Math.max(0, current.depth - steps),
+      };
+      navStateRef.current = next;
+      setNavState(next);
+      if (steps === 2 && current.depth >= 2) {
+        window.history.go(-2);
+      } else {
+        window.history.back();
+      }
+    } else {
+      const next: HistoryNavState = {
+        ...current,
+        revisitLessonId: null,
+        overlay: null,
+        overlayData: null,
+      };
+      navStateRef.current = next;
+      setNavState(next);
+      window.history.replaceState(next, '');
+    }
+  }, []);
+
   const openOverlay = useCallback((overlay: string, data?: any) => {
     const current = navStateRef.current;
     if (current.overlay === overlay) return;
@@ -236,6 +321,7 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       appletNavId: APPLET_NAV_ID,
       tab: targetTab,
       subjectId: null,
+      revisitLessonId: null,
       overlay,
       overlayData: data !== undefined ? data : null,
       depth: current.overlay ? current.depth : current.depth + 1,
@@ -288,6 +374,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       activeSubjectId: navState.subjectId,
       openSubject,
       closeSubject,
+      activeRevisitLessonId: navState.revisitLessonId,
+      openRevisitLesson,
+      closeRevisitLesson,
       activeOverlay: navState.overlay,
       overlayData: navState.overlayData,
       openOverlay,
@@ -303,6 +392,9 @@ export const NavigationProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       navState.subjectId,
       openSubject,
       closeSubject,
+      navState.revisitLessonId,
+      openRevisitLesson,
+      closeRevisitLesson,
       navState.overlay,
       navState.overlayData,
       openOverlay,

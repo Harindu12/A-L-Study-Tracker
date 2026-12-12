@@ -4,6 +4,7 @@ import {
   Lesson,
   LessonPart,
   LessonStudySheet,
+  PartImageAttachment,
   StudySheetLanguage,
   StudySheetSourceMode,
   Revisit,
@@ -22,12 +23,18 @@ interface AppState {
   revisitLanguage?: StudySheetLanguage;
 }
 
-export interface StudySheetAnalysisStatus {
+export interface PartAnalysisStatus {
+  state: 'idle' | 'analyzing' | 'needs_context' | 'error';
+  error?: string;
+}
+
+export interface LessonRecapStatus {
   state: 'idle' | 'analyzing' | 'error';
   error?: string;
-  completedParts?: number;
-  totalParts?: number;
-  currentPartName?: string;
+}
+
+export function getPartStatusKey(lessonId: string, partId: string): string {
+  return `${lessonId}::${partId}`;
 }
 
 export interface BackupImportResult {
@@ -59,16 +66,21 @@ interface AppContextType extends AppState {
   revisitLanguage: StudySheetLanguage;
   setRevisitLanguage: (lang: StudySheetLanguage) => void;
   importState: (rawPayload: unknown) => BackupImportResult;
-  studySheetStatus: Record<string, StudySheetAnalysisStatus>;
-  analyzeLessonForRevisit: (
+  partAnalysisStatus: Record<string, PartAnalysisStatus>;
+  lessonRecapStatus: Record<string, LessonRecapStatus>;
+  analyzePartForRevisit: (
     lessonId: string,
+    partId: string,
     options?: {
-      forceRefresh?: boolean;
-      resumeUnanalyzed?: boolean;
-      onlyPartId?: string;
-      overridePartContext?: { partId: string; userContext: string };
+      overrideUserContext?: string;
+      images?: PartImageAttachment[];
+      allowTopicOnly?: boolean;
       language?: StudySheetLanguage;
     }
+  ) => Promise<{ ok: boolean; needsContext?: boolean; error?: string }>;
+  synthesizeLessonRecapForRevisit: (
+    lessonId: string,
+    language?: StudySheetLanguage
   ) => Promise<{ ok: boolean; error?: string }>;
   togglePartFocusFlag: (lessonId: string, partId: string) => boolean;
   updatePartNote: (lessonId: string, partId: string, userNote: string) => void;
@@ -88,7 +100,13 @@ const defaultState: AppState = {
   revisitLanguage: 'si',
 };
 
-const VALID_SOURCE_MODES = new Set<StudySheetSourceMode>(['video', 'captions', 'notes', 'unavailable']);
+const VALID_SOURCE_MODES = new Set<StudySheetSourceMode>([
+  'video',
+  'captions',
+  'notes',
+  'topic',
+  'unavailable',
+]);
 
 function sanitizeStringList(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -405,12 +423,13 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export const StoreProvider = ({ children }: { children: ReactNode }) => {
   const [state, setState] = useState<AppState>(defaultState);
   const [isLoaded, setIsLoaded] = useState(false);
-  const [studySheetStatus, setStudySheetStatus] = useState<Record<string, StudySheetAnalysisStatus>>({});
+  const [partAnalysisStatus, setPartAnalysisStatus] = useState<Record<string, PartAnalysisStatus>>({});
+  const [lessonRecapStatus, setLessonRecapStatus] = useState<Record<string, LessonRecapStatus>>({});
 
   const stateRef = useRef<AppState>(state);
   stateRef.current = state;
-  const inFlightLessonsRef = useRef<Set<string>>(new Set());
-  const autoAttemptedSigRef = useRef<Record<string, string>>({});
+  const inFlightPartsRef = useRef<Set<string>>(new Set());
+  const inFlightRecapsRef = useRef<Set<string>>(new Set());
 
   const dirtyPersistRef = useRef(false);
 
@@ -1015,32 +1034,159 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
-  const analyzeLessonForRevisit = useCallback(
+  const synthesizeLessonRecapForRevisit = useCallback(
     async (
       lessonId: string,
+      language?: StudySheetLanguage
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const current = stateRef.current;
+      const activeLanguage: StudySheetLanguage = language || current.revisitLanguage || 'si';
+      const lesson = current.lessons.find((l) => l.id === lessonId);
+      if (!lesson) return { ok: false, error: 'Lesson not found.' };
+
+      const parts = Array.isArray(lesson.parts) ? lesson.parts : [];
+      const hasAnyUsable = parts.some(
+        (p) =>
+          p.aiSourceMode &&
+          p.aiSourceMode !== 'unavailable' &&
+          ((p.aiPoints && p.aiPoints.length > 0) ||
+            (p.aiFocusPoints && p.aiFocusPoints.length > 0) ||
+            (p.aiSpecialPoints && p.aiSpecialPoints.length > 0))
+      );
+      if (!hasAnyUsable) {
+        return { ok: false, error: 'Generate notes for at least one part first.' };
+      }
+
+      if (inFlightRecapsRef.current.has(lessonId)) {
+        return { ok: false, error: 'Lesson recap is already updating.' };
+      }
+
+      inFlightRecapsRef.current.add(lessonId);
+      setLessonRecapStatus((prev) => ({
+        ...prev,
+        [lessonId]: { state: 'analyzing' },
+      }));
+
+      const subjectName = current.subjects.find((s) => s.id === lesson.subjectId)?.name || '';
+
+      try {
+        const synthRes = await postRevisitJson<{
+          overview?: string;
+          specialPoints?: string[];
+          generatedAt?: string;
+        }>(
+          '/api/revisit/synthesize-lesson',
+          {
+            subjectName,
+            lessonName: lesson.name,
+            language: activeLanguage,
+            parts: parts.map((p) => ({
+              id: p.id,
+              partName: p.name,
+              aiPoints: p.aiPoints || [],
+              aiFocusPoints: p.aiFocusPoints || [],
+              aiSpecialPoints: p.aiSpecialPoints || [],
+              aiSourceMode: p.aiSourceMode || 'unavailable',
+            })),
+          },
+          25000
+        );
+
+        if (!synthRes.ok || !synthRes.data) {
+          const errMsg = synthRes.error || 'Could not update lesson recap right now.';
+          setLessonRecapStatus((prev) => ({
+            ...prev,
+            [lessonId]: { state: 'error', error: errMsg },
+          }));
+          return { ok: false, error: errMsg };
+        }
+
+        const generatedAt =
+          typeof synthRes.data.generatedAt === 'string' && synthRes.data.generatedAt
+            ? synthRes.data.generatedAt
+            : new Date().toISOString();
+
+        setState((prev) => ({
+          ...prev,
+          lessons: prev.lessons.map((l) => {
+            if (l.id !== lessonId) return l;
+            const currentParts = l.parts || [];
+            const nextHasUnavailable = currentParts.some((p) => p.aiSourceMode === 'unavailable');
+            const nextHasUsable = currentParts.some(
+              (p) => p.aiSourceMode && p.aiSourceMode !== 'unavailable'
+            );
+            return {
+              ...l,
+              studySheet: {
+                overview:
+                  typeof synthRes.data?.overview === 'string'
+                    ? synthRes.data.overview
+                    : l.studySheet?.overview || '',
+                specialPoints: Array.isArray(synthRes.data?.specialPoints)
+                  ? synthRes.data.specialPoints
+                  : l.studySheet?.specialPoints || [],
+                generatedAt,
+                status: !nextHasUsable ? 'partial' : nextHasUnavailable ? 'partial' : 'ready',
+                language: activeLanguage,
+                partsSignature: computeLessonPartsSignature(
+                  { name: l.name, parts: currentParts },
+                  activeLanguage
+                ),
+              },
+            };
+          }),
+        }));
+
+        setLessonRecapStatus((prev) => ({
+          ...prev,
+          [lessonId]: { state: 'idle' },
+        }));
+
+        return { ok: true };
+      } catch (err) {
+        const errMsg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Network error while updating lesson recap.';
+        setLessonRecapStatus((prev) => ({
+          ...prev,
+          [lessonId]: { state: 'error', error: errMsg },
+        }));
+        return { ok: false, error: errMsg };
+      } finally {
+        inFlightRecapsRef.current.delete(lessonId);
+      }
+    },
+    []
+  );
+
+  const analyzePartForRevisit = useCallback(
+    async (
+      lessonId: string,
+      partId: string,
       options?: {
-        forceRefresh?: boolean;
-        resumeUnanalyzed?: boolean;
-        onlyPartId?: string;
-        overridePartContext?: { partId: string; userContext: string };
+        overrideUserContext?: string;
+        images?: PartImageAttachment[];
+        allowTopicOnly?: boolean;
         language?: StudySheetLanguage;
       }
-    ): Promise<{ ok: boolean; error?: string }> => {
+    ): Promise<{ ok: boolean; needsContext?: boolean; error?: string }> => {
       const current = stateRef.current;
       const activeLanguage: StudySheetLanguage = options?.language || current.revisitLanguage || 'si';
       const lesson = current.lessons.find((l) => l.id === lessonId);
       if (!lesson) return { ok: false, error: 'Lesson not found.' };
 
       const baseParts = Array.isArray(lesson.parts) ? lesson.parts : [];
-      const effectiveParts = options?.overridePartContext
-        ? baseParts.map((p) =>
-            p.id === options.overridePartContext!.partId
-              ? { ...p, userContext: options.overridePartContext!.userContext.trim() || undefined }
-              : p
-          )
-        : baseParts;
+      const targetPart = baseParts.find((p) => p.id === partId);
+      if (!targetPart) return { ok: false, error: 'Selected part not found.' };
 
-      if (options?.overridePartContext) {
+      const hasOverrideContext = options?.overrideUserContext !== undefined;
+      const cleanedOverride = hasOverrideContext ? options!.overrideUserContext!.trim() : undefined;
+      const effectivePart = hasOverrideContext
+        ? { ...targetPart, userContext: cleanedOverride || undefined }
+        : targetPart;
+
+      if (hasOverrideContext) {
         setState((prev) => ({
           ...prev,
           lessons: prev.lessons.map((l) =>
@@ -1048,12 +1194,7 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
               ? {
                   ...l,
                   parts: (l.parts || []).map((p) =>
-                    p.id === options.overridePartContext!.partId
-                      ? {
-                          ...p,
-                          userContext: options.overridePartContext!.userContext.trim() || undefined,
-                        }
-                      : p
+                    p.id === partId ? { ...p, userContext: cleanedOverride || undefined } : p
                   ),
                 }
               : l
@@ -1061,51 +1202,15 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
         }));
       }
 
-      if (effectiveParts.length === 0) {
-        return { ok: false, error: 'This lesson has no parts to analyze.' };
+      const partKey = getPartStatusKey(lessonId, partId);
+      if (inFlightPartsRef.current.has(partKey)) {
+        return { ok: false, error: 'Already generating notes for this part.' };
       }
 
-      const candidateParts = options?.onlyPartId
-        ? effectiveParts.filter((p) => p.id === options.onlyPartId)
-        : effectiveParts;
-
-      if (candidateParts.length === 0) {
-        return { ok: false, error: 'Selected part not found.' };
-      }
-
-      const needsLanguageRegen = lesson.studySheet?.language !== activeLanguage;
-      const targetParts =
-        options?.resumeUnanalyzed && !options?.forceRefresh && !options?.onlyPartId && !needsLanguageRegen
-          ? candidateParts.filter((p) => !p.aiSourceMode)
-          : candidateParts;
-
-      const partsToProcess = targetParts.length > 0 ? targetParts : candidateParts;
-
-      const signature = computeLessonPartsSignature({ name: lesson.name, parts: effectiveParts }, activeLanguage);
-      if (
-        !options?.forceRefresh &&
-        !options?.resumeUnanalyzed &&
-        !options?.onlyPartId &&
-        lesson.studySheet?.partsSignature === signature &&
-        lesson.studySheet?.status !== 'error'
-      ) {
-        return { ok: true };
-      }
-
-      if (inFlightLessonsRef.current.has(lessonId)) {
-        return { ok: false, error: 'Analysis is already running for this lesson.' };
-      }
-
-      inFlightLessonsRef.current.add(lessonId);
-      autoAttemptedSigRef.current[lessonId] = signature;
-      setStudySheetStatus((prev) => ({
+      inFlightPartsRef.current.add(partKey);
+      setPartAnalysisStatus((prev) => ({
         ...prev,
-        [lessonId]: {
-          state: 'analyzing',
-          completedParts: 0,
-          totalParts: partsToProcess.length,
-          currentPartName: partsToProcess[0]?.name,
-        },
+        [partKey]: { state: 'analyzing' },
       }));
 
       const subjectName = current.subjects.find((s) => s.id === lesson.subjectId)?.name || '';
@@ -1122,260 +1227,120 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
           };
         }
 
-        const analyzedMap = new Map<string, NonNullable<PartApiResponse['part']>>();
+        const partRes = await postRevisitJson<PartApiResponse>(
+          '/api/revisit/analyze-part',
+          {
+            subjectName,
+            lessonName: lesson.name,
+            language: activeLanguage,
+            part: {
+              id: effectivePart.id,
+              name: effectivePart.name,
+              title: effectivePart.title,
+              videoLink: effectivePart.videoLink,
+              userContext: effectivePart.userContext,
+              ...(options?.images && options.images.length > 0 ? { images: options.images } : {}),
+              ...(options?.allowTopicOnly ? { allowTopicOnly: true } : {}),
+            },
+          },
+          55000
+        );
 
-        for (let i = 0; i < partsToProcess.length; i++) {
-          const part = partsToProcess[i];
-          setStudySheetStatus((prev) => ({
+        if (!partRes.ok) {
+          const errMsg = partRes.error || 'Could not generate notes for this part.';
+          setPartAnalysisStatus((prev) => ({
             ...prev,
-            [lessonId]: {
-              state: 'analyzing',
-              completedParts: i,
-              totalParts: partsToProcess.length,
-              currentPartName: part.name,
-            },
+            [partKey]: { state: 'error', error: errMsg },
           }));
+          return { ok: false, error: errMsg };
+        }
 
-          const partRes = await postRevisitJson<PartApiResponse>(
-            '/api/revisit/analyze-part',
-            {
-              subjectName,
-              lessonName: lesson.name,
-              language: activeLanguage,
-              part: {
-                id: part.id,
-                name: part.name,
-                title: part.title,
-                videoLink: part.videoLink,
-                userContext: part.userContext,
-              },
-            },
-            55000
-          );
+        const incoming = partRes.data?.part;
+        if (!incoming) {
+          const errMsg = 'Invalid response from study notes service.';
+          setPartAnalysisStatus((prev) => ({
+            ...prev,
+            [partKey]: { state: 'error', error: errMsg },
+          }));
+          return { ok: false, error: errMsg };
+        }
 
-          if (!partRes.ok) {
-            const errMsg = partRes.error || 'Could not analyze this part right now.';
-            setStudySheetStatus((prev) => ({
-              ...prev,
-              [lessonId]: { state: 'error', error: errMsg },
-            }));
-            return { ok: false, error: errMsg };
-          }
+        const hasPartBullets =
+          (incoming.aiPoints && incoming.aiPoints.length > 0) ||
+          (incoming.aiFocusPoints && incoming.aiFocusPoints.length > 0) ||
+          (incoming.aiSpecialPoints && incoming.aiSpecialPoints.length > 0);
 
-          if (!partRes.data?.part) {
-            const errMsg = 'Invalid response from video analysis service.';
-            setStudySheetStatus((prev) => ({
-              ...prev,
-              [lessonId]: { state: 'error', error: errMsg },
-            }));
-            return { ok: false, error: errMsg };
-          }
-
-          const incoming = partRes.data.part;
-          analyzedMap.set(incoming.id, incoming);
-
-          // Incrementally persist each finished part immediately
+        if (incoming.aiSourceMode === 'unavailable' || !hasPartBullets) {
           setState((prev) => ({
             ...prev,
             lessons: prev.lessons.map((l) => {
               if (l.id !== lessonId) return l;
-              const mergedParts = (l.parts || []).map((existingPart) => {
-                if (existingPart.id !== incoming.id) return existingPart;
-                return {
-                  ...existingPart,
-                  aiPoints: incoming.aiPoints || [],
-                  aiFocusPoints: incoming.aiFocusPoints || [],
-                  aiSpecialPoints: incoming.aiSpecialPoints || [],
-                  aiSourceMode: incoming.aiSourceMode || 'unavailable',
-                  aiUpdatedAt: incoming.aiUpdatedAt || new Date().toISOString(),
-                };
-              });
-              return { ...l, parts: mergedParts };
+              return {
+                ...l,
+                parts: (l.parts || []).map((p) =>
+                  p.id === partId ? { ...p, aiSourceMode: 'unavailable' } : p
+                ),
+              };
             }),
           }));
-
-          if (i < partsToProcess.length - 1) {
-            await new Promise((resolve) => setTimeout(resolve, 250));
-          }
-        }
-
-        const latestLesson = stateRef.current.lessons.find((l) => l.id === lessonId) || lesson;
-        const latestParts = (latestLesson.parts || effectiveParts).map((p) => {
-          const incoming = analyzedMap.get(p.id);
-          if (!incoming) return p;
-          return {
-            ...p,
-            aiPoints: incoming.aiPoints || [],
-            aiFocusPoints: incoming.aiFocusPoints || [],
-            aiSpecialPoints: incoming.aiSpecialPoints || [],
-            aiSourceMode: incoming.aiSourceMode || 'unavailable',
-            aiUpdatedAt: incoming.aiUpdatedAt || new Date().toISOString(),
-          };
-        });
-
-        const hasAnyUsable = latestParts.some(
-          (p) =>
-            p.aiSourceMode &&
-            p.aiSourceMode !== 'unavailable' &&
-            ((p.aiPoints && p.aiPoints.length > 0) ||
-              (p.aiFocusPoints && p.aiFocusPoints.length > 0) ||
-              (p.aiSpecialPoints && p.aiSpecialPoints.length > 0))
-        );
-
-        let nextOverview = latestLesson.studySheet?.overview || '';
-        let nextSpecialPoints = latestLesson.studySheet?.specialPoints || [];
-        let generatedAt = new Date().toISOString();
-
-        const isSinglePartUpdate = Boolean(options?.onlyPartId);
-        const needsSynthesis =
-          hasAnyUsable && (!isSinglePartUpdate || !latestLesson.studySheet?.overview);
-
-        if (needsSynthesis) {
-          setStudySheetStatus((prev) => ({
+          setPartAnalysisStatus((prev) => ({
             ...prev,
-            [lessonId]: {
-              state: 'analyzing',
-              completedParts: partsToProcess.length,
-              totalParts: partsToProcess.length,
-              currentPartName: 'Lesson summary',
-            },
+            [partKey]: { state: 'needs_context' },
           }));
-
-          const synthRes = await postRevisitJson<{
-            overview?: string;
-            specialPoints?: string[];
-            generatedAt?: string;
-          }>(
-            '/api/revisit/synthesize-lesson',
-            {
-              subjectName,
-              lessonName: lesson.name,
-              language: activeLanguage,
-              parts: latestParts.map((p) => ({
-                id: p.id,
-                partName: p.name,
-                aiPoints: p.aiPoints || [],
-                aiFocusPoints: p.aiFocusPoints || [],
-                aiSpecialPoints: p.aiSpecialPoints || [],
-                aiSourceMode: p.aiSourceMode || 'unavailable',
-              })),
-            },
-            25000
-          );
-
-          if (synthRes.ok && synthRes.data) {
-            if (typeof synthRes.data.overview === 'string') {
-              nextOverview = synthRes.data.overview;
-            }
-            if (Array.isArray(synthRes.data.specialPoints)) {
-              nextSpecialPoints = synthRes.data.specialPoints;
-            }
-            if (typeof synthRes.data.generatedAt === 'string') {
-              generatedAt = synthRes.data.generatedAt;
-            }
-          }
+          return { ok: false, needsContext: true };
         }
+
+        const nowIso = incoming.aiUpdatedAt || new Date().toISOString();
 
         setState((prev) => ({
           ...prev,
           lessons: prev.lessons.map((l) => {
             if (l.id !== lessonId) return l;
             const mergedParts = (l.parts || []).map((existingPart) => {
-              const incoming = analyzedMap.get(existingPart.id);
-              if (!incoming) return existingPart;
+              if (existingPart.id !== partId) return existingPart;
               return {
                 ...existingPart,
                 aiPoints: incoming.aiPoints || [],
                 aiFocusPoints: incoming.aiFocusPoints || [],
                 aiSpecialPoints: incoming.aiSpecialPoints || [],
-                aiSourceMode: incoming.aiSourceMode || 'unavailable',
-                aiUpdatedAt: incoming.aiUpdatedAt || generatedAt,
+                aiSourceMode: incoming.aiSourceMode || 'notes',
+                aiUpdatedAt: nowIso,
               };
             });
-
-            const nextHasUnavailable = mergedParts.some((p) => p.aiSourceMode === 'unavailable');
-            const nextHasUsable = mergedParts.some((p) => p.aiSourceMode && p.aiSourceMode !== 'unavailable');
-
-            return {
-              ...l,
-              parts: mergedParts,
-              studySheet: {
-                overview: nextOverview,
-                specialPoints: nextSpecialPoints,
-                generatedAt,
-                status: !nextHasUsable ? 'partial' : nextHasUnavailable ? 'partial' : 'ready',
-                language: activeLanguage,
-                partsSignature: computeLessonPartsSignature({ name: l.name, parts: mergedParts }, activeLanguage),
-              },
-            };
+            return { ...l, parts: mergedParts };
           }),
         }));
 
-        setStudySheetStatus((prev) => ({
+        setPartAnalysisStatus((prev) => ({
           ...prev,
-          [lessonId]: { state: 'idle' },
+          [partKey]: { state: 'idle' },
         }));
+
+        // Automatically keep the top lesson recap populated on first generated part or language switch (non-blocking)
+        const latestLesson = stateRef.current.lessons.find((l) => l.id === lessonId) || lesson;
+        const needsRecapInit =
+          !latestLesson.studySheet?.overview || latestLesson.studySheet?.language !== activeLanguage;
+        if (needsRecapInit) {
+          void synthesizeLessonRecapForRevisit(lessonId, activeLanguage);
+        }
 
         return { ok: true };
       } catch (err) {
         const errMsg =
           err instanceof Error && err.message
             ? err.message
-            : 'Network error while generating study sheet.';
-        setStudySheetStatus((prev) => ({
+            : 'Network error while generating part notes.';
+        setPartAnalysisStatus((prev) => ({
           ...prev,
-          [lessonId]: { state: 'error', error: errMsg },
+          [partKey]: { state: 'error', error: errMsg },
         }));
         return { ok: false, error: errMsg };
       } finally {
-        inFlightLessonsRef.current.delete(lessonId);
+        inFlightPartsRef.current.delete(partKey);
       }
     },
-    []
+    [synthesizeLessonRecapForRevisit]
   );
-
-  // Auto-generate Smart Revisit Study Sheets 1 lesson at a time to prevent rate-limit bursts
-  useEffect(() => {
-    if (!isLoaded || inFlightLessonsRef.current.size > 0) return;
-
-    const activeLang: StudySheetLanguage = state.revisitLanguage === 'en' ? 'en' : 'si';
-    const pendingLessonIds = new Set(state.revisits.filter((r) => !r.done).map((r) => r.lessonId));
-    const anyRevisitLessonIds = new Set(state.revisits.map((r) => r.lessonId));
-
-    const candidates = state.lessons
-      .filter((lesson) => {
-        if (!lesson.done || !anyRevisitLessonIds.has(lesson.id)) return false;
-        const parts = Array.isArray(lesson.parts) ? lesson.parts : [];
-        if (parts.length === 0) return false;
-        const hasAnySourceMaterial = parts.some(
-          (p) => Boolean(p.videoLink?.trim()) || Boolean(p.title?.trim()) || Boolean(p.userContext?.trim())
-        );
-        if (!hasAnySourceMaterial) return false;
-        const sig = computeLessonPartsSignature(lesson, activeLang);
-        if (lesson.studySheet?.partsSignature === sig && lesson.studySheet?.status !== 'error') {
-          return false;
-        }
-        if (autoAttemptedSigRef.current[lesson.id] === sig) {
-          return false;
-        }
-        if (studySheetStatus[lesson.id]?.state === 'error' || studySheetStatus[lesson.id]?.state === 'analyzing') {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const aPending = pendingLessonIds.has(a.id) ? 0 : 1;
-        const bPending = pendingLessonIds.has(b.id) ? 0 : 1;
-        return aPending - bPending;
-      });
-
-    if (candidates.length > 0) {
-      void analyzeLessonForRevisit(candidates[0].id, {
-        resumeUnanalyzed: true,
-        language: activeLang,
-      });
-    }
-  }, [isLoaded, state.lessons, state.revisits, state.revisitLanguage, studySheetStatus, analyzeLessonForRevisit]);
 
   const togglePartFocusFlag = useCallback((lessonId: string, partId: string): boolean => {
     let nextValue = false;
@@ -1441,8 +1406,10 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       revisitLanguage: state.revisitLanguage === 'en' ? 'en' : 'si',
       setRevisitLanguage,
       importState,
-      studySheetStatus,
-      analyzeLessonForRevisit,
+      partAnalysisStatus,
+      lessonRecapStatus,
+      analyzePartForRevisit,
+      synthesizeLessonRecapForRevisit,
       togglePartFocusFlag,
       updatePartNote,
       updateLessonNotes,
@@ -1465,8 +1432,10 @@ export const StoreProvider = ({ children }: { children: ReactNode }) => {
       setExamDate,
       setRevisitLanguage,
       importState,
-      studySheetStatus,
-      analyzeLessonForRevisit,
+      partAnalysisStatus,
+      lessonRecapStatus,
+      analyzePartForRevisit,
+      synthesizeLessonRecapForRevisit,
       togglePartFocusFlag,
       updatePartNote,
       updateLessonNotes,

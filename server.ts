@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI, PartMediaResolutionLevel, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -363,7 +363,12 @@ async function fetchYouTubeDurationMetadata(videoId: string): Promise<{
   return { durationSeconds: null, isLive: false };
 }
 
-type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'unavailable';
+type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'topic' | 'unavailable';
+
+interface PartImageAttachment {
+  mimeType: string;
+  data: string;
+}
 
 interface AnalyzePartInput {
   id: string;
@@ -371,6 +376,8 @@ interface AnalyzePartInput {
   title?: string;
   videoLink?: string;
   userContext?: string;
+  images?: PartImageAttachment[];
+  allowTopicOnly?: boolean;
 }
 
 interface AnalyzedPartOutput {
@@ -398,10 +405,13 @@ interface YouTubeRichContext {
   captionLang: string | null;
 }
 
-const GEMINI_TEXT_MODEL = 'gemini-3.1-flash-lite';
+const GEMINI_TEXT_MODEL = 'gemini-4-hydrogen';
 const MAX_PARTS_PER_REQUEST = 24;
 const MAX_TRANSCRIPT_CHARS = 18000;
 const MAX_DESCRIPTION_CHARS = 3500;
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_IMAGES_PER_PART = 2;
+const MAX_IMAGE_BASE64_CHARS = 3_500_000;
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -506,6 +516,18 @@ function classifyGeminiError(err: unknown): {
     };
   }
 
+  if (
+    lower.includes('not_found') ||
+    (lower.includes('model') && (lower.includes('404') || lower.includes('not found') || lower.includes('unsupported')))
+  ) {
+    return {
+      status: 502,
+      message: 'Configured AI model is temporarily unavailable. Please try again.',
+      isVideoAccessIssue: false,
+      isFatalKeyOrQuota: false,
+    };
+  }
+
   const isVideoAccessIssue =
     lower.includes('youtube') ||
     lower.includes('file_uri') ||
@@ -515,11 +537,7 @@ function classifyGeminiError(err: unknown): {
     lower.includes('private') ||
     lower.includes('unavailable') ||
     lower.includes('cannot access') ||
-    lower.includes('unable to process') ||
-    lower.includes('invalid argument') ||
-    lower.includes('400') ||
-    lower.includes('403') ||
-    lower.includes('404');
+    lower.includes('unable to process');
 
   return {
     status: 502,
@@ -894,7 +912,8 @@ function sanitizeBullets(raw: unknown, maxItems: number): string[] {
 function hasMeaningfulNotesContext(part: AnalyzePartInput): boolean {
   const userCtx = (part.userContext || '').trim();
   const title = (part.title || '').trim();
-  return userCtx.length >= 10 || title.length >= 6;
+  const hasImages = Boolean(part.images && part.images.length > 0);
+  return userCtx.length >= 8 || title.length >= 4 || hasImages;
 }
 
 async function analyzeSinglePart(
@@ -925,21 +944,89 @@ async function analyzeSinglePart(
         'Write in clean English (translating or clarifying Sinhala/Tamil technical explanations accurately while keeping standard scientific terms and symbols). ' +
         'Never write filler like "In this video the teacher explains...". Start every bullet directly with the concept, step, formula, or exam trap. Keep each bullet concise (under 24 words).';
 
+  const attachedImages = (part.images || []).map((img) => ({
+    inlineData: {
+      mimeType: img.mimeType,
+      data: img.data,
+    },
+  }));
+
   const videoId = part.videoLink ? extractYouTubeVideoId(part.videoLink) : null;
+  let yt: YouTubeRichContext = {
+    title: '',
+    authorName: '',
+    description: '',
+    durationSeconds: null,
+    isUnlisted: null,
+    transcript: '',
+    captionLang: null,
+  };
+  let ytMetaBlock = '';
 
   if (videoId) {
-    const yt = await fetchYouTubeRichContext(videoId);
-    const canonicalWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
-    const ytMetaBlock = [
+    yt = await fetchYouTubeRichContext(videoId);
+    ytMetaBlock = [
       yt.title ? `Video Title: ${yt.title}` : '',
       yt.authorName ? `Channel: ${yt.authorName}` : '',
       yt.description ? `Video Description / Chapters:\n${yt.description}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
+  }
 
-    // Tier 1: Direct Gemini multimodal reading for public YouTube videos
-    if (yt.isUnlisted !== true) {
+  // Priority 0: Student attached whiteboard / slide images (with optional text notes & YT metadata)
+  if (attachedImages.length > 0) {
+    const multimodalPrompt = [
+      basePrompt,
+      ytMetaBlock,
+      yt.transcript ? `Video Captions (${yt.captionLang || 'auto'}):\n${yt.transcript}` : '',
+      'Read the attached lecture slide/whiteboard photo(s) carefully (including equations, graphs, diagrams, and handwritten/printed points) together with any notes above.',
+      'Extract:',
+      '- keyPoints: 3–5 concrete takeaways taught here.',
+      '- focusPoints: 2–4 concepts/steps the student should focus on more when revising.',
+      '- specialPoints: 2–4 exact formulas, conditions, definitions, or exam traps visible or implied.',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const response = await withGeminiRetry(() =>
+      ai.models.generateContent({
+        model: GEMINI_TEXT_MODEL,
+        contents: {
+          parts: [...attachedImages, { text: multimodalPrompt }],
+        },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: PART_ANALYSIS_SCHEMA,
+        },
+      })
+    );
+
+    const parsed = safeParseJsonObject(response.text);
+    const aiPoints = sanitizeBullets(parsed.keyPoints, 5);
+    const aiFocusPoints = sanitizeBullets(parsed.focusPoints, 4);
+    const aiSpecialPoints = sanitizeBullets(parsed.specialPoints, 4);
+
+    return {
+      id: part.id,
+      aiPoints,
+      aiFocusPoints,
+      aiSpecialPoints,
+      aiSourceMode:
+        aiPoints.length > 0 || aiFocusPoints.length > 0 || aiSpecialPoints.length > 0
+          ? 'notes'
+          : 'unavailable',
+      aiUpdatedAt: nowIso,
+    };
+  }
+
+  if (videoId) {
+    const canonicalWatchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+
+    // Tier 1: Direct Gemini multimodal reading ONLY when confirmed public (skip unlisted/unknown links)
+    if (yt.isUnlisted === false && !part.userContext?.trim()) {
       try {
         const isLongLecture = typeof yt.durationSeconds === 'number' && yt.durationSeconds > 2400;
         const isVeryLongLecture = typeof yt.durationSeconds === 'number' && yt.durationSeconds > 4500;
@@ -960,7 +1047,6 @@ async function analyzeSinglePart(
 
         const videoPart: Record<string, unknown> = {
           fileData: { fileUri: canonicalWatchUrl },
-          mediaResolution: { level: PartMediaResolutionLevel.MEDIA_RESOLUTION_LOW },
           videoMetadata: isVeryLongLecture
             ? { fps: 0.1, startOffset: '0s', endOffset: '2700s' }
             : isLongLecture
@@ -976,6 +1062,7 @@ async function analyzeSinglePart(
             },
             config: {
               systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
               responseMimeType: 'application/json',
               responseSchema: PART_ANALYSIS_SCHEMA,
             },
@@ -1006,16 +1093,17 @@ async function analyzeSinglePart(
       }
     }
 
-    // Tier 2: Unlisted or fileUri-restricted YouTube video -> captions + chapters + description
-    const hasRichCaptionOrDescription = yt.transcript.length >= 20 || yt.description.length >= 80;
-    if (hasRichCaptionOrDescription) {
+    // Tier 2: Captions, chapters/description, or pasted student notes
+    const hasRichCaptionOrNotes =
+      yt.transcript.length >= 20 || yt.description.length >= 80 || (part.userContext || '').trim().length >= 8;
+    if (hasRichCaptionOrNotes) {
       const captionPrompt = [
         basePrompt,
         ytMetaBlock,
         yt.transcript
           ? `Video Transcript / Captions (${yt.captionLang || 'auto'}):\n${yt.transcript}`
-          : 'Note: Captions were unavailable; rely strictly on the video title, chapters/description, subtitle, and student notes above.',
-        'Extract only grounded, accurate revision points from the content above (never invent unmentioned topics):',
+          : 'Note: Video captions were unavailable (common on unlisted uploads); rely strictly on the video metadata, part subtitle, and student notes above.',
+        'Extract grounded, accurate revision points from the content above (never invent unmentioned topics):',
         '- keyPoints: 3–5 concise takeaways from this part (keep [MM:SS] timestamps when present).',
         '- focusPoints: 2–4 concepts or derivations to focus on more.',
         '- specialPoints: 2–4 exact formulas, laws, definitions, or exam traps.',
@@ -1029,6 +1117,7 @@ async function analyzeSinglePart(
           contents: captionPrompt,
           config: {
             systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
             responseSchema: PART_ANALYSIS_SCHEMA,
           },
@@ -1046,13 +1135,16 @@ async function analyzeSinglePart(
       };
     }
 
-    // Tier 3 (YouTube link without public video access, captions, or long description)
-    if (yt.title.length >= 6 || hasMeaningfulNotesContext(part)) {
+    // Tier 3: Video title / part subtitle OR explicit topic-only syllabus synthesis requested by student
+    const hasMetaOrSubtitle = yt.title.length >= 6 || (part.title || '').trim().length >= 4;
+    if (hasMetaOrSubtitle || part.allowTopicOnly) {
       const notesPrompt = [
         basePrompt,
         ytMetaBlock,
-        'Direct video playback and captions were unavailable (such as an unlisted video with captions disabled).',
-        'Strictly using ONLY the subject, lesson, video title, part subtitle, and student notes above, organize concise study focus checkpoints without inventing unstated video timestamps.',
+        'This is an unlisted or captionless lecture recording where automated video streaming is unavailable.',
+        hasMetaOrSubtitle
+          ? 'Using the subject, lesson, video title, and part subtitle above, generate crisp Sri Lankan A/L syllabus-aligned study checkpoints, key formulas, and exam pitfalls without inventing fake video timestamps.'
+          : 'Using ONLY the subject, lesson name, and part name above, generate core Sri Lankan A/L syllabus revision checkpoints, key equations/rules, and common exam mistakes to check while revising this part (never invent fake video timestamps).',
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -1063,6 +1155,7 @@ async function analyzeSinglePart(
           contents: notesPrompt,
           config: {
             systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             responseMimeType: 'application/json',
             responseSchema: PART_ANALYSIS_SCHEMA,
           },
@@ -1072,10 +1165,10 @@ async function analyzeSinglePart(
       const parsed = safeParseJsonObject(response.text);
       return {
         id: part.id,
-        aiPoints: sanitizeBullets(parsed.keyPoints, 4),
-        aiFocusPoints: sanitizeBullets(parsed.focusPoints, 3),
-        aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 3),
-        aiSourceMode: 'notes',
+        aiPoints: sanitizeBullets(parsed.keyPoints, 5),
+        aiFocusPoints: sanitizeBullets(parsed.focusPoints, 4),
+        aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 4),
+        aiSourceMode: hasMetaOrSubtitle ? 'notes' : 'topic',
         aiUpdatedAt: nowIso,
       };
     }
@@ -1090,11 +1183,13 @@ async function analyzeSinglePart(
     };
   }
 
-  // Non-YouTube or no video link: synthesize only if student supplied subtitle or pasted notes/transcript
-  if (hasMeaningfulNotesContext(part)) {
+  // Non-YouTube or no video link: synthesize from notes/subtitle, or from topic if explicitly requested
+  if (hasMeaningfulNotesContext(part) || part.allowTopicOnly) {
     const notesPrompt = [
       basePrompt,
-      'Organize high-yield spaced-repetition checkpoints strictly from the part topic and student notes above.',
+      hasMeaningfulNotesContext(part)
+        ? 'Organize high-yield spaced-repetition checkpoints strictly from the part topic and student notes above.'
+        : 'Using the subject, lesson, and part topic above, generate high-yield Sri Lankan A/L syllabus checkpoints, formulas, and exam traps for quick revision.',
     ].join('\n\n');
 
     const response = await withGeminiRetry(() =>
@@ -1103,6 +1198,7 @@ async function analyzeSinglePart(
         contents: notesPrompt,
         config: {
           systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: PART_ANALYSIS_SCHEMA,
         },
@@ -1115,7 +1211,7 @@ async function analyzeSinglePart(
       aiPoints: sanitizeBullets(parsed.keyPoints, 5),
       aiFocusPoints: sanitizeBullets(parsed.focusPoints, 4),
       aiSpecialPoints: sanitizeBullets(parsed.specialPoints, 4),
-      aiSourceMode: 'notes',
+      aiSourceMode: hasMeaningfulNotesContext(part) ? 'notes' : 'topic',
       aiUpdatedAt: nowIso,
     };
   }
@@ -1174,6 +1270,7 @@ async function synthesizeLessonOverview(
           language === 'si'
             ? 'Return a crisp 1-2 sentence lesson overview and 3-5 top special exam points, formulas, or common pitfalls across the parts in natural academic Sinhala (සිංහල). Keep scientific symbols and key English technical terms in parentheses where helpful. Zero fluff.'
             : 'Return a crisp 1-2 sentence lesson overview and 3-5 top special exam points/formulas across the parts. Zero fluff.',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: LESSON_SYNTHESIS_SCHEMA,
       },
@@ -1212,7 +1309,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/video-duration', async (req, res) => {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
@@ -1301,7 +1398,31 @@ async function startServer() {
     }
     const userContext =
       typeof p.userContext === 'string' ? p.userContext.trim().slice(0, 8000) : undefined;
-    return { id, name, title, videoLink, userContext };
+    const allowTopicOnly = p.allowTopicOnly === true;
+
+    let images: PartImageAttachment[] | undefined;
+    if (Array.isArray(p.images) && p.images.length > 0) {
+      const cleanedImages: PartImageAttachment[] = [];
+      for (const rawImg of p.images.slice(0, MAX_IMAGES_PER_PART)) {
+        if (!rawImg || typeof rawImg !== 'object') continue;
+        const rec = rawImg as Record<string, unknown>;
+        const mimeType = typeof rec.mimeType === 'string' ? rec.mimeType.trim().toLowerCase() : '';
+        const data = typeof rec.data === 'string' ? rec.data.trim() : '';
+        if (
+          ALLOWED_IMAGE_MIME_TYPES.has(mimeType) &&
+          data.length > 32 &&
+          data.length <= MAX_IMAGE_BASE64_CHARS &&
+          /^[A-Za-z0-9+/=]+$/.test(data)
+        ) {
+          cleanedImages.push({ mimeType, data });
+        }
+      }
+      if (cleanedImages.length > 0) {
+        images = cleanedImages;
+      }
+    }
+
+    return { id, name, title, videoLink, userContext, images, allowTopicOnly };
   };
 
   app.post('/api/revisit/analyze-part', async (req, res) => {
@@ -1373,6 +1494,7 @@ async function startServer() {
         item.aiSourceMode === 'video' ||
         item.aiSourceMode === 'captions' ||
         item.aiSourceMode === 'notes' ||
+        item.aiSourceMode === 'topic' ||
         item.aiSourceMode === 'unavailable'
           ? item.aiSourceMode
           : 'notes';

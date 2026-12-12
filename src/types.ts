@@ -4,8 +4,13 @@ export interface Subject {
   targetCount?: number;
 }
 
-export type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'unavailable';
+export type StudySheetSourceMode = 'video' | 'captions' | 'notes' | 'topic' | 'unavailable';
 export type StudySheetLanguage = 'si' | 'en';
+
+export interface PartImageAttachment {
+  mimeType: string;
+  data: string;
+}
 
 export interface LessonPart {
   id: string;
